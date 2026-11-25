@@ -1,0 +1,827 @@
+/*=============================================================================
+	MM_Time.cpp: frame pacing, the take clock and the texture clock.
+
+	1. Paced limiter (FrameLimit). The stock limiter sleeps "1/rate minus
+	   frame time" after each frame, so sleep overshoot accumulates. This one
+	   schedules frame n at start + n/rate: high-resolution sleep until just
+	   before the deadline, then spin, right before the swap. A frame that
+	   misses its deadline restarts the schedule. While on, the game's own
+	   limiter is disabled through GetMaxTickRate.
+
+	2. Take clock (MOVIECLOCK <fps>, 0 off). While locked, the engine is
+	   ticked by exactly 1/fps per frame regardless of how long frames take,
+	   and nothing is paced.
+
+	3. Texture clock. Animated textures with Min/MaxFrameRate follow the
+	   viewport's CurrentTime; it is replaced every frame by our own clock,
+	   which follows real time (times game speed with TexturesFollowGameSpeed)
+	   and advances by the take step (times MOVIETEXRATE) while the take clock
+	   is locked. It never jumps back. The other procedural textures (fire,
+	   water, wave) are stepped by UTexture::Tick in Engine.dll at 60 Hz of
+	   appSecondsNew(); that one call is patched to read the texture clock
+	   (MMTexAnim), making up missed steps (up to 60 per tick).
+
+	The engine's Tick and GetMaxTickRate entries in its vtable are replaced
+	by ours, which call the originals. Everything is restored when the
+	renderer shuts down - and in a net game, as client or host, none of it
+	is in place (MMTimeNetGame): no hook, no patch, the take clock off. The
+	paced limiter works there all the same, from the renderer alone.
+=============================================================================*/
+
+#include "OpenGLDrv.h"
+#include "UTGLROpenGL.h"
+#include <algorithm>
+
+#ifdef _WIN32
+	#include <windows.h>
+#else
+	#include <dlfcn.h>
+	#include <sys/mman.h>
+	#include <time.h>
+	#include <unistd.h>
+#endif
+
+namespace MMTime
+{
+	typedef void  (*FTickFn)(UEngine* This, FLOAT DeltaTime);
+	typedef FLOAT (*FRateFn)(UEngine* This);
+
+	static DOUBLE   LockStep  = 0.0;      // world seconds per frame while locked; 0 = real time
+	static DOUBLE   LockFPS   = 0.0;
+	static UBOOL    bPacing   = 0;        // the limiter is on (set by the device every frame)
+	static DOUBLE   Next      = 0.0;      // the paced limiter's next deadline (seconds)
+	static UEngine* Hooked    = nullptr;
+	static void**   TickSlot  = nullptr;
+	static void*    RealTick  = nullptr;
+	static void**   RateSlot  = nullptr;
+	static void*    RealRate  = nullptr;
+	static QWORD    LockedFrames = 0;
+	static DOUBLE   TexTime  = -1.0;      // the texture clock (seconds); <0: not started
+	static DOUBLE   TexReal  = 0.0;       // the real time it last went by
+	static DOUBLE   TexPending = 0.0;     // locked steps since the last frame was drawn
+	static DOUBLE   TexRate  = 1.0;       // texture seconds per locked second
+	static DOUBLE   TakePace = 0.0;
+	static DOUBLE   RenderTime = -1.0;    // the render clock (MMRenderClock); <0: not started       // a locked take at most this many times real time (0: as fast as it goes)
+	// The last frames' swap-to-swap times, for MOVIESTATS.
+	static const INT StatMax = 1200;
+	static DOUBLE   StatTimes[StatMax];
+	static INT      StatCount = 0, StatHead = 0;
+	static DOUBLE   StatLast  = 0.0;
+#ifdef _WIN32
+	static HANDLE   Timer     = nullptr;
+	static UBOOL    bHighResTimer = 0;
+	static DOUBLE   QpcScale  = 0.0;
+#endif
+
+	// Seconds from a steady clock.
+	static DOUBLE Now()
+	{
+#ifdef _WIN32
+		LARGE_INTEGER C;
+		if (QpcScale == 0.0)
+		{
+			LARGE_INTEGER F;
+			QueryPerformanceFrequency(&F);
+			QpcScale = 1.0 / (DOUBLE)F.QuadPart;
+		}
+		QueryPerformanceCounter(&C);
+		return (DOUBLE)C.QuadPart * QpcScale;
+#else
+		timespec T;
+		clock_gettime(CLOCK_MONOTONIC, &T);
+		return (DOUBLE)T.tv_sec + (DOUBLE)T.tv_nsec * 1e-9;
+#endif
+	}
+
+	// Sleep for about this long, never longer. Short waits are left to the spin.
+	static void SleepFor(DOUBLE Seconds)
+	{
+		if (Seconds <= 0.0)
+			return;
+#ifdef _WIN32
+		if (!Timer)
+		{
+			// A high-resolution timer (Windows 10 1803 and later) wakes within
+			// a fraction of a millisecond; the old kind needs the 1 ms system
+			// timer and a wider margin.
+			Timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /*CREATE_WAITABLE_TIMER_HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
+			bHighResTimer = (Timer != nullptr);
+			if (!Timer)
+				Timer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
+		}
+		if (Timer)
+		{
+			LARGE_INTEGER Due;
+			Due.QuadPart = -(LONGLONG)(Seconds * 1e7);   // relative, in 100 ns units
+			if (SetWaitableTimer(Timer, &Due, 0, nullptr, nullptr, FALSE))
+			{
+				WaitForSingleObject(Timer, INFINITE);
+				return;
+			}
+		}
+		Sleep((DWORD)(Seconds * 1000.0));
+#else
+		timespec T;
+		T.tv_sec  = (time_t)Seconds;
+		T.tv_nsec = (long)((Seconds - (DOUBLE)T.tv_sec) * 1e9);
+		nanosleep(&T, nullptr);
+#endif
+	}
+
+	// Hold until this frame's deadline, then set the next one.
+	static void Pace(DOUBLE Rate)
+	{
+		const DOUBLE Period = 1.0 / Rate;
+		DOUBLE T = Now();
+		if (Next <= 0.0 || T >= Next)
+		{
+			// First frame, or this one is late: a new schedule from now. (Catching
+			// up instead would make the next frame short, which shows as judder;
+			// the average rate would stay exact but the motion would not.)
+			Next = T + Period;
+			return;
+		}
+#ifdef _WIN32
+		const DOUBLE Margin = bHighResTimer ? 0.0010 : 0.0020;
+#else
+		const DOUBLE Margin = 0.0005;
+#endif
+		if (Next - T > Margin)
+			SleepFor(Next - T - Margin);
+		while ((T = Now()) < Next)
+		{
+#ifdef _WIN32
+			YieldProcessor();
+#endif
+		}
+		Next += Period;
+	}
+
+	// The moment a frame goes to the swap.
+	static void NoteSwap()
+	{
+		DOUBLE T = Now();
+		if (StatLast > 0.0 && T - StatLast < 1.0)
+		{
+			StatTimes[StatHead] = T - StatLast;
+			StatHead = (StatHead + 1) % StatMax;
+			StatCount = Min(StatCount + 1, StatMax);
+		}
+		StatLast = T;
+	}
+
+	static void HookTick(UEngine* This, FLOAT DeltaTime)
+	{
+		if (LockStep > 0.0)
+		{
+			DeltaTime = (FLOAT)LockStep;
+			LockedFrames++;
+			TexPending += LockStep * TexRate;
+		}
+		((FTickFn)RealTick)(This, DeltaTime);
+	}
+
+	static FLOAT HookRate(UEngine* This)
+	{
+		if (LockStep > 0.0 || bPacing)
+			return 0.0f;
+		return ((FRateFn)RealRate)(This);
+	}
+
+	// Write one pointer into read-only memory.
+	static UBOOL Poke(void** Slot, void* Value)
+	{
+#ifdef _WIN32
+		DWORD Old;
+		if (!VirtualProtect(Slot, sizeof(void*), PAGE_READWRITE, &Old))
+			return 0;
+		*Slot = Value;
+		VirtualProtect(Slot, sizeof(void*), Old, &Old);
+		FlushInstructionCache(GetCurrentProcess(), Slot, sizeof(void*));
+		return 1;
+#else
+		return MMElfWrite(Slot, &Value, sizeof(Value));
+#endif
+	}
+
+	// Engine's own function, looked up by its exported name.
+	static void* EngineExport(const char* WinName, const char* NixName)
+	{
+#ifdef _WIN32
+		HMODULE M = GetModuleHandleW(L"Engine.dll");
+		return M ? (void*)GetProcAddress(M, WinName) : nullptr;
+#else
+		return dlsym(RTLD_DEFAULT, NixName);
+#endif
+	}
+
+	// The slot in the object's function table that holds Fn, if any.
+	static void** FindSlot(UObject* Obj, void* Fn)
+	{
+		if (!Obj || !Fn)
+			return nullptr;
+		void** Table = *(void***)Obj;
+		for (INT i = 0; i < 400; i++)
+		{
+#ifdef _WIN32
+			MEMORY_BASIC_INFORMATION Info;
+			if (!VirtualQuery(&Table[i], &Info, sizeof(Info)) || Info.State != MEM_COMMIT)
+				return nullptr;
+#endif
+			if (Table[i] == Fn)
+				return &Table[i];
+		}
+		return nullptr;
+	}
+
+	static void Install(UEngine* Engine)
+	{
+		if (Hooked || !Engine)
+			return;
+		void* Tick = EngineExport("?Tick@UGameEngine@@UEAAXM@Z", "_ZN11UGameEngine4TickEf");
+		void* Rate = EngineExport("?GetMaxTickRate@UGameEngine@@UEAAMXZ", "_ZN11UGameEngine14GetMaxTickRateEv");
+		TickSlot = FindSlot(Engine, Tick);
+		RateSlot = FindSlot(Engine, Rate);
+		if (!TickSlot || !RateSlot)
+		{
+			debugf(NAME_Init, TEXT("MMOpenGL: could not find the engine's tick (%s) or tick rate (%s); take clock and limiter off"),
+				TickSlot ? TEXT("found") : TEXT("missing"), RateSlot ? TEXT("found") : TEXT("missing"));
+			TickSlot = RateSlot = nullptr;
+			return;
+		}
+		RealTick = *TickSlot;
+		RealRate = *RateSlot;
+		if (!Poke(TickSlot, (void*)&HookTick) || !Poke(RateSlot, (void*)&HookRate))
+		{
+			debugf(NAME_Init, TEXT("MMOpenGL: could not hook the engine's tick; take clock and limiter off"));
+			if (*TickSlot != RealTick) Poke(TickSlot, RealTick);
+			TickSlot = RateSlot = nullptr;
+			return;
+		}
+		Hooked = Engine;
+		debugf(NAME_Init, TEXT("MMOpenGL: engine tick hooked (take clock and paced limiter ready)"));
+	}
+
+	static void Uninstall()
+	{
+		if (!Hooked)
+			return;
+		Poke(TickSlot, RealTick);
+		Poke(RateSlot, RealRate);
+		Hooked = nullptr;
+		TickSlot = RateSlot = nullptr;
+		bPacing = 0;          // (a locked clock stays locked: it takes hold again with the hook)
+#ifdef _WIN32
+		if (Timer)
+		{
+			CloseHandle(Timer);
+			Timer = nullptr;
+		}
+#endif
+	}
+}
+
+/*-----------------------------------------------------------------------------
+	Device side.
+-----------------------------------------------------------------------------*/
+
+// A reply to a command: on the console, and in the log as well.
+static void Say(FOutputDevice& Ar, const FString& Text)
+{
+	Ar.Log(*Text);
+	if (&Ar != GLog)
+		GLog->Log(*Text);
+}
+
+// From Init and every frame: hook once the client's engine is there.
+UBOOL MMRenderClockSet(UBOOL On);
+UBOOL MMRenderClockOn();
+
+static UBOOL MMTimeNetGame();
+
+void UOpenGLRenderDevice::MMTimeSetup()
+{
+	if (MMTimeNetGame())
+		return;
+	if (!MMTime::Hooked && Viewport && Viewport->GetOuterUClient())
+		MMTime::Install(Viewport->GetOuterUClient()->Engine);
+	// Render.dll reads the render clock while a demo's take runs on the take
+	// clock, and real time otherwise (its patch is in place only then).
+	UBOOL Want = (MMTime::LockStep > 0.0 && GMMInDemo) || MMDevFlag(L"MMGL_RENDERCLOCK");
+	if (Want != MMRenderClockOn())
+	{
+		const UBOOL Ok = MMRenderClockSet(Want);
+		debugf(TEXT("MMOpenGL: Render.dll on %ls%ls"), Want ? TEXT("the render clock") : TEXT("real time"), Ok ? TEXT("") : TEXT(" - could not be changed"));
+	}
+}
+
+/*-----------------------------------------------------------------------------
+	The texture clock for textures without a frame rate (see the top, 3).
+-----------------------------------------------------------------------------*/
+
+namespace MMTexAnim
+{
+	static BYTE*  Site = nullptr;       // the call's 6 bytes in UTexture::Tick
+	static BYTE   Was[6];
+	static BYTE*  Thunk = nullptr;
+	static UBOOL  Tried = 0;
+
+	// Instead of appSecondsNew(), in UTexture::Tick, with the texture (its
+	// rbx there, passed on by the thunk): the texture clock; the steps the
+	// texture would miss (60 a second, one a call) made now.
+	static DOUBLE Clock(UTexture* T)
+	{
+		const DOUBLE Now = appFmod(Max(MMTime::TexTime, 0.0), 100.0);
+		if (T && T->MaxFrameRate == 0.0f && T->MinFrameRate == 0.0f)
+		{
+			INT Steps = appFloor(Now * 60.0) - appFloor(T->Accumulator * 60.0);
+			if (Steps < 0)
+				Steps += 6000;   // (the clock went round its 100 seconds)
+			for (INT k = 1; k < Steps && k <= 60; k++)
+				T->ConstantTimeTick();   // (the last step is made by Tick itself)
+			// (test: MMGL_TEXLOG=1 - each texture's steps against the clock, every 2 s of real time)
+			static INT Log = -1;
+			if (Log < 0)
+				Log = MMDevFlag(L"MMGL_TEXLOG");
+			if (Log > 0)
+			{
+				static TMap<UTexture*, INT> Count;
+				static DOUBLE LastReal = 0.0, LastClock = 0.0;
+				INT* C = Count.Find(T);
+				if (!C)
+					C = &Count.Set(T, 0);
+				*C += Min(Steps, 61);
+				const DOUBLE R = appSecondsNew();
+				if (R - LastReal > 2.0)
+				{
+					for (TMap<UTexture*, INT>::TIterator It(Count); It; ++It)
+						debugf(TEXT("MMTEXLOG %ls: %i steps over %.3f s of texture clock, %.3f s real (%.1f per clock second)"),
+							It.Key()->GetFullName(), It.Value(), MMTime::TexTime - LastClock, R - LastReal,
+							It.Value() / Max(MMTime::TexTime - LastClock, 1e-6));
+					Count.Empty();
+					LastReal = R;
+					LastClock = MMTime::TexTime;
+				}
+			}
+		}
+		return Now;
+	}
+
+	static void Install()
+	{
+		if (Site || Tried)
+			return;
+		Tried = 1;
+#ifdef _WIN32
+		HMODULE Eng = GetModuleHandleW(L"Engine.dll"), Core = GetModuleHandleW(L"Core.dll");
+		BYTE* Tick = Eng ? (BYTE*)GetProcAddress(Eng, "?Tick@UTexture@@UEAAXM@Z") : nullptr;
+		void* Secs = Core ? (void*)GetProcAddress(Core, "?appSecondsNew@@YANXZ") : nullptr;
+		if (!Tick || !Secs)
+		{
+			debugf(TEXT("MMOpenGL: UTexture::Tick not found - textures without a frame rate stay on real time"));
+			return;
+		}
+		// the call through the import table to appSecondsNew: FF 15 <rel32>
+		BYTE* P = nullptr;
+		for (INT o = 0; o < 0xC0; o++)
+			if (Tick[o] == 0xFF && Tick[o + 1] == 0x15)
+			{
+				void** Slot = (void**)(Tick + o + 6 + *(INT*)(Tick + o + 2));
+				if (*Slot == Secs)
+				{
+					P = Tick + o;
+					break;
+				}
+			}
+		if (!P)
+		{
+			debugf(TEXT("MMOpenGL: the clock read in UTexture::Tick not found - textures without a frame rate stay on real time"));
+			return;
+		}
+		for (INT Step = 1; Step < 30000 && !Thunk; Step++)
+		{
+			BYTE* Try = (BYTE*)Eng - (SIZE_T)Step * 0x10000;
+			if (Try < (BYTE*)0x10000)
+				break;
+			Thunk = (BYTE*)VirtualAlloc(Try, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+		}
+		if (!Thunk)
+			return;
+		BYTE* t = Thunk;
+		*t++ = 0x48; *t++ = 0x89; *t++ = 0xD9;                   // mov rcx, rbx (the texture)
+		*t++ = 0x48; *t++ = 0xB8; *(void**)t = (void*)&Clock; t += 8;   // mov rax, Clock
+		*t++ = 0xFF; *t++ = 0xE0;                                // jmp rax
+		FlushInstructionCache(GetCurrentProcess(), Thunk, 32);
+		const INT64 D = (INT64)(Thunk - (P + 5));
+		if (D < INT_MIN || D > INT_MAX)
+			return;
+		DWORD Old;
+		if (!VirtualProtect(P, 6, PAGE_EXECUTE_READWRITE, &Old))
+			return;
+		appMemcpy(Was, P, 6);
+		P[0] = 0xE8;                                             // call Thunk
+		*(INT*)(P + 1) = (INT)D;
+		P[5] = 0x90;
+		VirtualProtect(P, 6, Old, &Old);
+		FlushInstructionCache(GetCurrentProcess(), P, 6);
+		Site = P;
+		debugf(TEXT("MMOpenGL: textures without a frame rate go by the texture clock"));
+#else
+		// UTexture::Tick in Engine.so calls appSecondsNew through Engine.so's
+		// PLT: E8 <rel32> to the stub that jumps through the GOT slot for it.
+		// The texture is in rbx there, as in the Windows build. That one call
+		// goes to the thunk instead: mov rdi, rbx; mov rax, Clock; jmp rax.
+		BYTE* Eng = nullptr;
+		BYTE* Text = nullptr;
+		SIZE_T TextSize = 0;
+		BYTE* Tick = (BYTE*)dlsym(RTLD_DEFAULT, "_ZN8UTexture4TickEf");
+		void** Slot = MMElfGotSlot("Engine.so", "_Z13appSecondsNewv");
+		if (!Tick || !Slot || !MMElfLib("Engine.so", Eng, &Text, &TextSize))
+		{
+			debugf(TEXT("MMOpenGL: UTexture::Tick not found - textures without a frame rate stay on real time"));
+			return;
+		}
+		BYTE* P = nullptr;
+		for (INT o = 0; o < 0x180 && !P; o++)
+			if (MMElfIsPltCallTo(Tick + o, Slot, Text, Text + TextSize))
+				P = Tick + o;
+		if (!P)
+		{
+			debugf(TEXT("MMOpenGL: the clock read in UTexture::Tick not found - textures without a frame rate stay on real time"));
+			return;
+		}
+		for (INT Step = 1; Step < 30000 && !Thunk; Step++)
+		{
+			BYTE* Try = Eng - (SIZE_T)Step * 0x10000;
+			if (Try < (BYTE*)0x10000)
+				break;
+			void* M = mmap(Try, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+			if (M == MAP_FAILED)
+				continue;
+			const SQWORD Dist = (SQWORD)((BYTE*)M - (P + 5));
+			if (Dist < INT_MIN || Dist > INT_MAX)
+			{
+				munmap(M, 4096);
+				continue;
+			}
+			Thunk = (BYTE*)M;
+		}
+		if (!Thunk)
+		{
+			debugf(TEXT("MMOpenGL: no room near Engine.so - textures without a frame rate stay on real time"));
+			return;
+		}
+		BYTE* t = Thunk;
+		*t++ = 0x48; *t++ = 0x89; *t++ = 0xDF;                   // mov rdi, rbx (the texture)
+		*t++ = 0x48; *t++ = 0xB8; *(void**)t = (void*)&Clock; t += 8;   // mov rax, Clock
+		*t++ = 0xFF; *t++ = 0xE0;                                // jmp rax
+		mprotect(Thunk, 4096, PROT_READ | PROT_EXEC);
+		BYTE Call[5];
+		Call[0] = 0xE8;                                          // call Thunk
+		*(INT*)(Call + 1) = (INT)(Thunk - (P + 5));
+		appMemcpy(Was, P, 5);
+		if (!MMElfWrite(P, Call, 5))
+		{
+			debugf(TEXT("MMOpenGL: UTexture::Tick could not be changed - textures without a frame rate stay on real time"));
+			return;
+		}
+		Site = P;
+		debugf(TEXT("MMOpenGL: textures without a frame rate go by the texture clock"));
+#endif
+	}
+
+	static void Uninstall()
+	{
+#ifdef _WIN32
+		if (!Site)
+			return;
+		DWORD Old;
+		if (VirtualProtect(Site, 6, PAGE_EXECUTE_READWRITE, &Old))
+		{
+			appMemcpy(Site, Was, 6);
+			VirtualProtect(Site, 6, Old, &Old);
+			FlushInstructionCache(GetCurrentProcess(), Site, 6);
+		}
+		Site = nullptr;
+		Tried = 0;
+		// (the thunk is left: a call on its way through it must land)
+#else
+		if (!Site)
+			return;
+		MMElfWrite(Site, Was, 5);
+		Site = nullptr;
+		Tried = 0;
+#endif
+	}
+}
+
+// In a net game nothing of the game's own code is changed: the engine's
+// tick, UTexture::Tick and Render.dll's clock are put back as they were,
+// and the take clock is let go. True while that is so.
+static UBOOL MMTimeNetGame()
+{
+	if (!GMMOnline)
+		return 0;
+	MMTime::Uninstall();
+	MMTexAnim::Uninstall();
+	if (MMRenderClockOn())
+		MMRenderClockSet(0);
+	MMTime::LockStep = MMTime::LockFPS = 0.0;
+	MMTime::TakePace = 0.0;
+	MMTime::TexRate = 1.0;
+	return 1;
+}
+
+// As a frame starts to be drawn: the viewport's time stamp, which animated
+// textures go by, becomes the texture clock's (see the top).
+void UOpenGLRenderDevice::MMTimeTexture()
+{
+	if (!Viewport)
+		return;
+	// (where this frame is - a demo, a net game - is known before anything
+	// is drawn or put in place)
+	MMWhere(Viewport);
+	if (!MMTimeNetGame())
+		MMTexAnim::Install();
+	const DOUBLE Real = Viewport->CurrentTime.GetDouble();
+	if (MMTime::TexTime < 0.0)
+		MMTime::TexTime = Real;
+	else if (MMTime::LockStep > 0.0)
+		MMTime::TexTime += MMTime::TexPending;
+	else if (Real > MMTime::TexReal)
+	{
+		// (TexturesFollowGameSpeed: at the game's speed - slow motion
+		// slows them too - so slowed play recorded and sped up again shows
+		// them at their own speed)
+		DOUBLE Rate = 1.0;
+		if (TexturesFollowGameSpeed && Viewport->Actor && Viewport->Actor->Level)
+			Rate = Clamp<DOUBLE>(Viewport->Actor->Level->TimeDilation, 0.0, 100.0);
+		MMTime::TexTime += (Real - MMTime::TexReal) * Rate;
+	}
+	// The render clock (see MMRenderClock): the texture clock's step, but
+	// standing still while the level is paused.
+	{
+		const DOUBLE Step = (MMTime::LockStep > 0.0) ? MMTime::TexPending : Max<DOUBLE>(Real - MMTime::TexReal, 0.0);
+		UBOOL Paused = 0;
+		if (Viewport->Actor && Viewport->Actor->Level && Viewport->Actor->Level->Pauser.Len())
+			Paused = 1;
+		if (MMTime::RenderTime < 0.0)
+			MMTime::RenderTime = Real;
+		else if (!Paused || MMTime::LockStep > 0.0)
+			MMTime::RenderTime += Step;
+	}
+	MMTime::TexReal = Real;
+	MMTime::TexPending = 0.0;
+	Viewport->CurrentTime = FTime(MMTime::TexTime);
+}
+
+// Right before the buffer swap.
+void UOpenGLRenderDevice::MMTimePace()
+{
+	MMTimeSetup();
+	// (in a net game without the hook: the renderer paces, and the game's own
+	// limiter, if one is set, holds it back as well)
+	MMTime::bPacing = ((MMTime::Hooked || GMMOnline) && FrameLimit > 0.0f && MMTime::LockStep <= 0.0);
+	if (MMTime::Hooked && MMTime::LockStep > 0.0 && MMTime::TakePace > 0.0)
+	{
+		// A locked take held to TakePace pictures per frame of real time: a
+		// frame of a 60 fps film with one picture takes at least 1/60 s at
+		// 1.0, 1/30 s at 0.5; with 16 pictures (TakePace 16) each picture at
+		// least 1/960 s. Slower frames are not waited for. Spares the
+		// processor and graphics card the heat of going faster than needed.
+		// (No glFinish here, unlike the limiter below: what is saved does not
+		// depend on when it is shown, and the graphics card keeps working on
+		// the picture while the game prepares the next. The driver holds the
+		// game back if it gets more than a frame or two ahead.)
+		MMTime::Pace(Clamp<DOUBLE>(MMTime::LockFPS * MMTime::TakePace, 1.0, 100000.0));
+	}
+	else if (MMTime::bPacing)
+	{
+		// Have the frame finished before waiting, so what is held is the
+		// finished picture: the swap then only shows it. (Left to the swap,
+		// the driver may still be drawing after the wait, by an uneven amount.)
+		FOpenGLBase::glFinish();
+		MMTime::Pace(Clamp<DOUBLE>(FrameLimit, 1.0, 1000.0));
+	}
+	else
+		MMTime::Next = 0.0;
+	MMTime::NoteSwap();
+}
+
+void UOpenGLRenderDevice::MMTimeExit()
+{
+	MMTime::Uninstall();
+	MMTexAnim::Uninstall();
+	// Render.dll's calls to DrawMesh back as they were (MM_ActorHook.cpp)
+	MMActorHookUninstall();
+	// Render.dll back on real time before this DLL can go away.
+	if (MMRenderClockOn())
+		MMRenderClockSet(0);
+}
+
+// MOVIECLOCK <fps>   lock the world to 1/fps per frame (0 = back to real time)
+// MOVIECLOCK         say what it is doing
+// MOVIELIMIT <fps>   set the paced limiter (0 = off); same as FrameLimit in the settings
+UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
+{
+	// MOVIEPACE <r>: a locked take draws at most r pictures per frame of
+	// its clock in a real frame's time (1 = real time with one picture a
+	// frame, 16 = real time with 16 motion blur pictures a frame, 0.5 = half;
+	// 0 = as fast as it goes). Back to 0 with MOVIECLOCK 0.
+	if (ParseCommand(&Cmd, TEXT("MOVIEPACE")))
+	{
+		while (*Cmd == ' ')
+			Cmd++;
+		if (*Cmd)
+			MMTime::TakePace = Clamp<DOUBLE>(appAtof(Cmd), 0.0, 10000.0);
+		MMTime::Next = 0.0;
+		Ar.Logf(TEXT("MMOpenGL: take pace %f"), MMTime::TakePace);
+		return 1;
+	}
+	// MOVIETEXRATE <r>: while the clock is locked, textures animate r seconds
+	// per second of the take (its playback speed: 0.5 in half-speed slow motion).
+	if (ParseCommand(&Cmd, TEXT("MOVIETEXRATE")))
+	{
+		while (*Cmd == ' ')
+			Cmd++;
+		if (*Cmd)
+			MMTime::TexRate = Clamp<DOUBLE>(appAtof(Cmd), 0.0, 100.0);
+		Ar.Logf(TEXT("MMOpenGL: texture rate %f"), MMTime::TexRate);
+		return 1;
+	}
+	if (ParseCommand(&Cmd, TEXT("MOVIECLOCK")))
+	{
+		MMTimeSetup();
+		while (*Cmd == ' ')
+			Cmd++;
+		if (*Cmd)
+		{
+			DOUBLE Fps = appAtof(Cmd);
+			if (Fps > 0.0 && GMMOnline)
+			{
+				Say(Ar, TEXT("MMOpenGL: the take clock is not used in a net game"));
+				return 1;
+			}
+			if (Fps > 0.0 && !MMTime::Hooked)
+			{
+				Say(Ar, FString::Printf(TEXT("MMOpenGL: the take clock is not available (engine tick not hooked)")));
+				return 1;
+			}
+			if (Fps <= 0.0)
+			{
+				MMTime::TexRate = 1.0;
+				MMTime::TakePace = 0.0;
+			}
+			MMTime::LockFPS  = (Fps > 0.0) ? Fps : 0.0;
+			MMTime::LockStep = (Fps > 0.0) ? 1.0 / Fps : 0.0;
+			if (Fps > 0.0)
+				MMTime::LockedFrames = 0;   // counted from each lock; kept after unlocking to report
+			MMTime::Next = 0.0;
+			debugf(TEXT("MMOpenGL: take clock %s"), *(MMTime::LockStep > 0.0 ? FString::Printf(TEXT("locked at %f fps"), MMTime::LockFPS) : FString(TEXT("off (real time)"))));
+		}
+		Say(Ar, FString::Printf(TEXT("MMOpenGL: take clock %s, %d frames locked, paced limit %f, hooked %d"),
+			MMTime::LockStep > 0.0 ? TEXT("on") : TEXT("off"), (INT)MMTime::LockedFrames, FrameLimit, MMTime::Hooked ? 1 : 0));
+		return 1;
+	}
+	// MOVIESTATS: how evenly the last frames (up to 1200) went to the screen.
+	if (ParseCommand(&Cmd, TEXT("MOVIESTATS")))
+	{
+		if (ParseCommand(&Cmd, TEXT("RESET")))
+		{
+			MMTime::StatCount = MMTime::StatHead = 0;
+			Say(Ar, TEXT("MMOpenGL: frame stats cleared"));
+			return 1;
+		}
+		INT N = MMTime::StatCount;
+		if (N < 10)
+		{
+			Say(Ar, FString::Printf(TEXT("MMOpenGL: not enough frames yet")));
+			return 1;
+		}
+		// (A plain array: no standard containers in files that include the
+		// engine headers - see MM_Capture.h.)
+		static DOUBLE V[MMTime::StatMax];
+		DOUBLE Sum = 0.0;
+		for (INT i = 0; i < N; i++)
+		{
+			V[i] = MMTime::StatTimes[i] * 1000.0;
+			Sum += V[i];
+		}
+		std::sort(V, V + N);
+		DOUBLE Mean = Sum / N, Var = 0.0;
+		for (INT i = 0; i < N; i++)
+			Var += (V[i] - Mean) * (V[i] - Mean);
+		Say(Ar, FString::Printf(TEXT("MMOpenGL: last %d frames: mean %.3f ms (%.2f fps), spread %.3f ms, 1%% %.3f, 50%% %.3f, 99%% %.3f, longest %.3f ms (limit %.2f)"),
+			N, Mean, 1000.0 / Mean, appSqrt(Var / N), V[N / 100], V[N / 2], V[N * 99 / 100], V[N - 1], FrameLimit));
+		return 1;
+	}
+	if (ParseCommand(&Cmd, TEXT("MOVIELIMIT")))
+	{
+		while (*Cmd == ' ')
+			Cmd++;
+		if (*Cmd)
+			FrameLimit = Max(0.0f, (FLOAT)appAtof(Cmd));
+		Say(Ar, FString::Printf(TEXT("MMOpenGL: paced limit %f"), FrameLimit));
+		return 1;
+	}
+	return 0;
+}
+
+// The take clock's frames per second (0 while it is off): video files take
+// their frame rate from it.
+DOUBLE MMTimeLockedFPS()
+{
+	return MMTime::LockFPS;
+}
+
+/*-----------------------------------------------------------------------------
+	The render clock: while a demo's take runs on the take clock (or with
+	MMGL_RENDERCLOCK=1 for tests).
+
+	The game's mesh renderer (Render.dll) reads the real time through Core's
+	appSecondsNew. Given this clock instead, whatever it times by that - stats,
+	and possibly the mesh lighting's fade - goes by the take clock in a take
+	and stands still while the level is paused.
+-----------------------------------------------------------------------------*/
+
+static DOUBLE MMRenderSeconds()
+{
+	if (MMTime::RenderTime < 0.0)
+		return appSecondsNew();
+	return MMTime::RenderTime;
+}
+
+static void*  GRenderClockOriginal = nullptr;   // Render.dll's own appSecondsNew, while patched
+static UBOOL  GRenderClockOn = 0;
+static UBOOL  GRenderClockFailed = 0;
+
+UBOOL MMRenderClockOn()
+{
+	return GRenderClockOn || GRenderClockFailed;   // (a failed attempt is not tried again every frame)
+}
+
+static void** RenderClockSlot();
+
+// Render.dll's import of appSecondsNew pointed at MMRenderSeconds, or back.
+UBOOL MMRenderClockSet(UBOOL On)
+{
+	void** Slot = RenderClockSlot();
+	if (!Slot)
+	{
+		GRenderClockFailed = On;
+		return 0;
+	}
+#ifdef _WIN32
+	DWORD Old;
+	if (!VirtualProtect(Slot, sizeof(void*), PAGE_READWRITE, &Old))
+	{
+		GRenderClockFailed = On;
+		return 0;
+	}
+	if (On)
+	{
+		if (*Slot != (void*)&MMRenderSeconds)
+			GRenderClockOriginal = *Slot;
+		*Slot = (void*)&MMRenderSeconds;
+	}
+	else if (GRenderClockOriginal)
+		*Slot = GRenderClockOriginal;
+	VirtualProtect(Slot, sizeof(void*), Old, &Old);
+#endif
+	GRenderClockOn = On;
+	GRenderClockFailed = 0;
+	return 1;
+}
+
+// The slot in Render.dll's import table that holds appSecondsNew.
+static void** RenderClockSlot()
+{
+#ifdef _WIN32
+	HMODULE Mod = GetModuleHandleW(L"Render.dll");
+	if (!Mod)
+		return nullptr;
+	BYTE* Base = (BYTE*)Mod;
+	IMAGE_DOS_HEADER* Dos = (IMAGE_DOS_HEADER*)Base;
+	IMAGE_NT_HEADERS* Nt = (IMAGE_NT_HEADERS*)(Base + Dos->e_lfanew);
+	IMAGE_DATA_DIRECTORY Dir = Nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+	if (!Dir.VirtualAddress)
+		return nullptr;
+	for (IMAGE_IMPORT_DESCRIPTOR* D = (IMAGE_IMPORT_DESCRIPTOR*)(Base + Dir.VirtualAddress); D->Name; D++)
+	{
+		if (_stricmp((const char*)(Base + D->Name), "Core.dll") != 0)
+			continue;
+		IMAGE_THUNK_DATA* Names = (IMAGE_THUNK_DATA*)(Base + (D->OriginalFirstThunk ? D->OriginalFirstThunk : D->FirstThunk));
+		IMAGE_THUNK_DATA* Slots = (IMAGE_THUNK_DATA*)(Base + D->FirstThunk);
+		for (; Names->u1.AddressOfData; Names++, Slots++)
+		{
+			if (IMAGE_SNAP_BY_ORDINAL(Names->u1.Ordinal))
+				continue;
+			IMAGE_IMPORT_BY_NAME* N = (IMAGE_IMPORT_BY_NAME*)(Base + Names->u1.AddressOfData);
+			if (strcmp((const char*)N->Name, "?appSecondsNew@@YANXZ") != 0)
+				continue;
+			return (void**)&Slots->u1.Function;
+		}
+	}
+#endif
+	return nullptr;
+}

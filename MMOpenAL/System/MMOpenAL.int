@@ -1,0 +1,6 @@
+﻿[Public]
+Object=(Name=MMOpenAL.MMOpenALSubsystem,Class=Class,MetaClass=Engine.AudioSubsystem,Autodetect=)
+Preferences=(Caption="MMOpenAL",Parent="Audio",Class=MMOpenAL.MMOpenALSubsystem,Immediate=True)
+
+[MMOpenALSubsystem]
+ClassCaption="MMOpenAL"

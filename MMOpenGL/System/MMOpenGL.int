@@ -1,0 +1,13 @@
+﻿[Public]
+Object=(Name=MMOpenGL.MMOpenGLRenderDevice,Class=Class,MetaClass=Engine.RenderDevice)
+Preferences=(Caption="MMOpenGL",Parent="Rendering",Class=MMOpenGL.MMOpenGLRenderDevice,Immediate=True)
+
+[Errors]
+NoFindGL="Can't find OpenGL driver %ls"
+MissingFunc="Missing OpenGL function %ls (%i)"
+ResFailed="Failed to set resolution"
+
+[MMOpenGLRenderDevice]
+ClassCaption="MMOpenGL"
+AskInstalled="Do you have a OpenGL compatible 3D accelerator installed?"
+AskUse="Do you want Unreal Tournament to use MMOpenGL?"

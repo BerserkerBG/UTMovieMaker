@@ -1,0 +1,70 @@
+MMOpenAL - for reviewers
+========================
+
+What MMOpenAL does in a net game, every console command it answers, and
+every setting it adds to the stock ALAudio driver it is built from
+(OldUnreal's, 469).
+
+"Net game" below: a client connected to a server, or a listen server's
+host - the level has a net driver - and no demo playing.
+
+
+1. The game's code
+------------------
+
+MMOpenAL changes none of the game's code, anywhere: no function table,
+call or import is rewritten. It loads OpenAL Soft and, when MMOpenGL is
+the renderer, looks up four of MMOpenGL's exports (MMVidAudio*) to put a
+take's sound into its video file.
+
+
+2. Commands
+-----------
+
+MMOpenAL's own, all MOVIEAUDIO:
+  MOVIEAUDIO                 whether the driver is present and recording
+  MOVIEAUDIO APPLY           the sound started again with the settings as
+                             they are (the Audio tab, after a change)
+  MOVIEAUDIO BEGIN ...       a take's sound: the game's sound mixed into a
+                             file on the take's clock, off the speakers
+                             (LIVE: also played as it is made)
+  MOVIEAUDIO TO ...          mix up to a point of the take's time
+  MOVIEAUDIO END             the take's sound finished
+  MOVIEAUDIO HEAR NAME=<p>   while a demo's take reads the demo, its
+                             recording player is lent the window's viewport
+                             (as udemo does), so the sounds sent to him play
+
+BEGIN, TO and HEAR answer "MMOpenAL: not in a net game" in a net game.
+HEAR only ever lends the viewport to a player who has none.
+
+The stock driver's, unchanged: AudioHelp, AudioFlush, ASTAT, GetMusic*,
+MusicStop/Start/Restart/Restore, MaxEffectsChannels, AudioBuild,
+STOPALLSOUNDS, PAUSEAUDIO, UNPAUSEAUDIO, SetBinkAudio, the CD commands,
+AUDIOOUTPUT.
+
+
+3. Settings
+-----------
+
+MMOpenAL.MMOpenALSubsystem, its own:
+  StereoMode, HRTFSet        stereo for headphones (HRTF, as the stock
+                             driver's UseHRTF, with two data sets of its
+                             own: "MovieMaker HRTF" and "... Strong"),
+                             speakers or plain
+  EqualizeSounds             loud sounds turned down and quiet ones up,
+                             each by how loud it is, the mix as loud as
+                             before (fixed amounts). Voices, the announcer
+                             and the menus left alone
+  MapAmbience 0-100          the volume of the level's own ambient sounds
+                             (the loops placed in the map)
+  MusicDirect                music's left and right straight to the left
+                             and right of the mix
+  SoundVolume, SpeechVolume  defaults changed: 128 each; MusicVolume 0
+
+Every other setting is the stock driver's.
+
+What a player hears is what the server sent: no setting adds a sound,
+plays one from somewhere else, or tells a player where a sound came from
+beyond what the stock driver's 3D sound and HRTF already do.
+EqualizeSounds and MapAmbience change loudness only - what the operating
+system's own loudness equalisation or a lower volume would do.

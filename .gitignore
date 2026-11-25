@@ -1,0 +1,20 @@
+# Built files: they go into releases, not the repository
+*.u
+*.dll
+*.so
+*.so.*
+*.lib
+*.exp
+*.pdb
+*.obj
+*.o
+*.zip
+
+# Logs and settings from the game
+*.log
+*.ini
+
+# System files
+.DS_Store
+Thumbs.db
+desktop.ini

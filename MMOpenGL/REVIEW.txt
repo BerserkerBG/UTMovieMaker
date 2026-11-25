@@ -1,0 +1,151 @@
+MMOpenGL - for reviewers
+========================
+
+What MMOpenGL does in a net game, every console command it answers, and
+every setting it adds to the stock OpenGL renderer it is built from.
+
+"Net game" below: a client connected to a server, or a listen server's
+host - the level has a net driver - and no demo playing. "Demo": udemo
+(or the stock driver) playing a recorded demo back. "Offline": a game of
+one's own, no net driver.
+
+
+1. Where the game's code is changed
+-----------------------------------
+
+In a net game MMOpenGL changes none of the game's code. Outside one it
+may make these changes, each undone as soon as a net game starts (the
+first frame drawn in it) and when the renderer shuts down:
+
+  Engine.dll  UGameEngine's Tick and GetMaxTickRate, in the engine
+              object's function table: the take clock (MOVIECLOCK, demo
+              takes) and the paced frame limiter (FrameLimit). In a net
+              game the limiter paces from the renderer alone.
+  Engine.dll  one call in UTexture::Tick, to the texture clock: animated
+              textures follow a take's time, not the wall clock.
+  Render.dll  its import of appSecondsNew, only while a demo's take runs
+              on the take clock: render effects follow the take's time.
+  Render.dll  its calls of URender::DrawMesh, only while a demo plays:
+              telling one actor's mesh from another's (Brighter Pawns,
+              bloom sources, X-ray). Wherever the game runs: demos,
+              offline and online.
+
+The demo test, each frame: the level's demo driver is a UDemoRecDriver
+with a server connection (src: MMDemoPlaying, MMWhere in MM_Device.cpp).
+
+
+2. Locked to demos
+------------------
+
+These console commands answer "MMOpenGL: only while a demo plays" in any
+game, online or offline, and anything they had switched on is switched
+off on the first frame outside a demo:
+
+  MOVIEWIRE, MOVIEWIREBG     wireframe
+  MOVIEMATTE, MOVIEMATTEBG,
+  MOVIEMATTERULES            alpha matte (players cut out on a flat colour)
+  MOVIEFILL                  motion-vector fill for motion blur
+  MOVIEDEPTH, MOVIEDEPTHSET,
+  MOVIEDEPTHVIEW             depth map, and the screen shown as one
+  MOVIEXRAYZ, MOVIEXRAYMASK  X-ray: players seen through the level
+  MOVIEACCUM                 motion blur: frames added up
+  MOVIERES                   a take drawn at another size than the window
+  DemoPauseMouse (setting)   a paused demo in a window keeps the mouse
+
+
+3. Not in a net game
+--------------------
+
+  MOVIECLOCK <fps>           the take clock: the engine ticked by 1/fps a
+                             frame. "not used in a net game".
+  SkyOn (setting)            an image in place of the level's sky: in
+                             offline games and demos only
+
+
+4. Everywhere
+-------------
+
+Commands:
+  MOVIEBLOOM -1|0|1          bloom as set / off / on
+  MOVIEVIEW 0|1|2            the picture, the glow alone, or half and half
+                             (for setting bloom up)
+  MOVIEGRADE 0|1             the colour grade off / on
+  MOVIEHUD 0|1               the HUD hidden / shown
+  MOVIEDETAIL [0|1|2]        mesh detail asked by UTMovieMaker; counts only
+                             while a demo plays. Without a number: a report.
+  MOVIESKY [RELOAD]          the sky image's state; reload it
+  MOVIENOTE ... | OFF        a few lines of text at the top of the window
+                             (a recording's notes); text only, never in a
+                             recording
+  MOVIECAPTURE BEGIN|NEXT|END|CHECK|LIBS, MOVIESHOT, MOVIEREADY, MOVIEFRAMETAG,
+  MOVIEREADBACK, MOVIESWAP   saving frames to files (a screen recorder);
+                             nothing about the game changes
+  MOVIELIVE START|STOP|TOGGLE|SET|DEMOCMD, MOVIEREC
+                             live recording: the finished picture of each
+                             frame (before the notes) and the game's own
+                             sound, as it plays, into a video file - what a
+                             screen recorder makes. Reads the window's
+                             pixels and the sound the operating system
+                             mixes for this process; nothing else.
+                             MOVIEREC in a demo runs DemoRecordCommand (set
+                             by the user's own UTMovieMaker); outside a
+                             demo it never runs any other command.
+  MOVIEBLUR ...              motion blur's tone settings (the blur itself is
+                             MOVIEACCUM, demo only)
+  MOVIEPACE, MOVIETEXRATE    take clock settings; no effect without it
+  MOVIELIMIT <fps>           the paced frame limiter (FrameLimit)
+  MOVIESTATS [RESET]         frame time statistics
+  MOVIEFLUSH                 textures loaded again
+  The stock renderer's: DGL, BUILD, AA.
+
+Settings (MMOpenGL.MMOpenGLRenderDevice) that change the picture:
+  GammaMode, GammaOffset(Red/Green/Blue)
+                             how the game's brightness slider lights the
+                             picture; gamma is always applied in the shader
+  Grade* (9)                 colour grade of the finished picture: exposure,
+                             contrast, saturation, colour balance
+  Bloom* (40)                glow around bright parts of the finished
+                             picture, up to three layers, each from the
+                             whole picture or only the pixels the world,
+                             meshes or sprites drew (what is visible; the
+                             glow spreads from those pixels alone). The
+                             shock combo's ring and ball count as sprites
+                             in demos only (it needs the demo-only hook)
+  PawnBrightness 1-3         pawns and what they carry lit brighter (not
+                             decorations); demos, offline and online
+  MeshDetail 0-2             1: pawns and what they carry keep their full
+                             mesh detail (their LODBias raised); 2: every
+                             mesh (the engine's own MLMODE 0)
+  ScreenFlashes              the game's screen flashes drawn or not
+  SSAAFactor                 supersampling
+  SpriteNoStack              translucent sprites over each other blend with
+                             one more at most instead of adding up: they
+                             are drawn into a layer (the brightest, and
+                             all stacked; depth-tested as before) put over
+                             the world once. Only how the game's own sprites blend
+                             with each other changes; online too.
+  Sky* (9)                   the sky image (not in a net game, above)
+
+Settings that change nothing on screen:
+  Capture*                   file format, quality, threads, queue, free disk
+                             space, depth range of saved frames
+  LiveOptions,
+  DemoRecordCommand          MOVIEREC's options and its command in a demo
+  NoteScale, NoteTop         the notes' size and place (MOVIENOTE)
+  FrameLimit                 the paced limiter
+  KeepDesktopMode            full screen at the desktop's resolution
+  TexturesFollowGameSpeed    animated textures in slow motion
+
+Every other setting is the stock renderer's (UTGLR / OldUnreal OpenGLDrv).
+
+
+5. What it never does
+---------------------
+
+- It sends nothing to a server and calls no replicated function.
+- It reads no actor's data to draw anything the game does not draw: every
+  pixel is the game's own picture, or the game's picture changed as a
+  whole (gamma, grade, bloom). The demo-only effects (X-ray, matte,
+  wireframe, depth) are the ones that show what the game would not.
+- It writes to no actor except LODBias (MeshDetail 1), which only decides
+  how many of a mesh's points are drawn.
