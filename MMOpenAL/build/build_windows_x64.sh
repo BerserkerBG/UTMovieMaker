@@ -16,7 +16,9 @@ M=$T/msvc
 INC="/imsvc $M/crt/include /imsvc $M/sdk/include/ucrt /imsvc $M/sdk/include/um /imsvc $M/sdk/include/shared"
 for d in Core/Inc Engine/Inc Render/Inc; do INC="$INC /I$SD/$d"; done
 INC="$INC /I$SRC/Inc /I$A/inc /I$A/inc/AL"
-DEF="/D_WINDOWS /DUNICODE=1 /D_UNICODE=1 /DWIN32=1 /DWIN64=1 /D_CRT_SECURE_NO_WARNINGS=1 /DNDEBUG /DALAUDIO_API=__declspec(dllexport) /DAL_LIBTYPE_STATIC_NOT /DENGINE_ARCHITECTURE=\"amd64\""
+# clang has the __m128 operators built in; the define skips the SDK's
+# MSVC-only ones in UnX86.h.
+DEF="/D__XNAMATHVECTOR_INL__ /D_WINDOWS /DUNICODE=1 /D_UNICODE=1 /DWIN32=1 /DWIN64=1 /D_CRT_SECURE_NO_WARNINGS=1 /DNDEBUG /DALAUDIO_API=__declspec(dllexport) /DAL_LIBTYPE_STATIC_NOT /DENGINE_ARCHITECTURE=\"amd64\""
 FLAGS="--target=x86_64-pc-windows-msvc -fms-compatibility-version=19.40 /O2 /MD /EHsc /GR /std:c++17 /W0 /Zc:wchar_t -Wno-everything /utf-8"
 for f in "$SRC"/Src/*.cpp "$SRC"/Src/KissFFT/*.cpp; do
   "$T/clang-cl" $FLAGS $INC $DEF "$@" /c "$f" /Fo"$O/$(basename "${f%.cpp}").obj" > "$O/$(basename "$f").log" 2>&1 || { echo "FAIL $f"; grep error "$O/$(basename "$f").log" | head; exit 1; }

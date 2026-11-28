@@ -541,7 +541,7 @@ function StartRec()
 	default.bRecordingNow = true;
 	if (bDetailedLog)
 	{
-		Log("UTMOVIEMAKER: start v096 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
+		Log("UTMOVIEMAKER: start v097 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
 		Log("MMCORE: dump total=" $ D.Driver.GetTotalTime() $ " start=" $ D.Driver.GetStartTime()
 			$ " playbackMode=" $ D.Driver.PlayBackMode $ " useShot=" $ bUseShot
 			$ " scaleTextures=" $ bScaleTextures $ " levelT=" $ Level.TimeSeconds

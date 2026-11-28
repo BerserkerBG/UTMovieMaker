@@ -17,7 +17,9 @@ M=$T/msvc
 INC="/imsvc $M/crt/include /imsvc $M/sdk/include/ucrt /imsvc $M/sdk/include/um /imsvc $M/sdk/include/shared"
 for d in Core/Inc Engine/Inc Render/Inc Window/Inc WinDrv/Inc Engine/Src; do INC="$INC /I$SD/$d"; done
 INC="$INC /I$SRC/Inc /I$T/glm"
-DEF="/D_WINDOWS /DUNICODE=1 /D_UNICODE=1 /DWIN32=1 /DWIN64=1 /D_CRT_SECURE_NO_WARNINGS=1 /D_CRT_NO_VA_START_VALIDATION /DNDEBUG /DRELEASE /D_RELEASE /DUTGLR_UT_BUILD /DUTGLR_USES_ALPHABLEND=1 /DENGINE_ARCHITECTURE=\"amd64\" /DOPENGLDRV_API=__declspec(dllexport) /DOLDUNREAL_TEXTURE_COMPRESSION=1 /DMM_DEV=${MM_DEV:-0}"
+# clang has the __m128 operators built in; the define skips the SDK's
+# MSVC-only ones in UnX86.h.
+DEF="/D__XNAMATHVECTOR_INL__ /D_WINDOWS /DUNICODE=1 /D_UNICODE=1 /DWIN32=1 /DWIN64=1 /D_CRT_SECURE_NO_WARNINGS=1 /D_CRT_NO_VA_START_VALIDATION /DNDEBUG /DRELEASE /D_RELEASE /DUTGLR_UT_BUILD /DUTGLR_USES_ALPHABLEND=1 /DENGINE_ARCHITECTURE=\"amd64\" /DOPENGLDRV_API=__declspec(dllexport) /DOLDUNREAL_TEXTURE_COMPRESSION=1 /DMM_DEV=${MM_DEV:-0}"
 FLAGS="--target=x86_64-pc-windows-msvc -fms-compatibility-version=19.40 /O2 /MD /EHsc /GR /std:c++17 /W0 /Zc:wchar_t -Wno-everything /utf-8"
 for f in "$SRC"/Src/*.cpp; do
   EXTRA=""; case "$(basename "$f")" in MM_fpng.cpp) EXTRA="-msse4.1 -mpclmul";; MM_Video.cpp) EXTRA="/I$SRC/Inc/ext/ffmpeg";; esac

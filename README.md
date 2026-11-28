@@ -57,7 +57,28 @@ How to build each one for Windows and Linux, and with which compilers, is in
 each one's `build` folder.
 
 The video formats use FFmpeg, loaded at run time. Its source, licence and
-build notes are attached to each release.
+build notes are in [MMOpenGL/ThirdParty/FFmpeg](MMOpenGL/ThirdParty/FFmpeg).
+
+**Release builds**
+
+Every release is built by GitHub Actions from the tagged source
+([.github/workflows/release.yml](.github/workflows/release.yml)): the
+Windows files are cross-compiled on Ubuntu 24.04, the Linux files are built
+on Ubuntu 22.04 with GCC 12, and UTMovieMaker.u is compiled by the patch's
+own UCC. The scripts are in [ci](ci), and every download they use (the
+OldUnreal patch and SDK, the libraries' sources, the compilers' Windows
+headers) is pinned to a hash or commit in [ci/inputs.sh](ci/inputs.sh).
+Each release names the commit and the run that built it, and lists the
+zips' SHA-256 hashes.
+
+The same scripts build everything on any Ubuntu machine:
+
+    bash ci/build_windows.sh out/windows
+    bash ci/build_linux.sh out/linux
+    bash ci/build_u.sh out/u
+    bash ci/package.sh $(bash ci/version.sh) out/windows out/linux out/u dist
+
+The packages each script needs are listed at its top.
 
 ## Licence
 
@@ -74,4 +95,24 @@ build notes are attached to each release.
 
 ## Credits
 
-Unreal Tournament by Epic Games. Patch 469 and its SDK by OldUnreal.
+**UTMovieMaker:** Berserker - the mod, and the movie-making modifications in
+MMOpenGL and MMOpenAL.
+
+**MMOpenGL** is built on OldUnreal's OpenGL renderer for UT 469:
+- Fernando "Higor" Velazquez (CacoFFF) - the 469 renderer: render paths,
+  texture upload, ARB shaders, geometry buffering, CMAA2.
+- Chris Dohnal - UTGLR, the renderer it grew from.
+- Daniel Vogel - the original UT OpenGL renderer.
+- Further work: Smirftsch / OldUnreal, Stijn Volckaert, NitroGL, Leonhard
+  Gruenschloss.
+
+**MMOpenAL** is built on OldUnreal's ALAudio, by Jochen "Smirftsch" Gornitz,
+Sebastian "Hanfling" Kaufel, Fernando "Higor" Velazquez and Joseph I.
+Valenzuela.
+
+**Unreal Tournament** by Epic Games. The 469 patch and SDK by OldUnreal.
+
+**Third-party:** FFmpeg (video files), OpenAL Soft (sound, as shipped with
+UT 469), Ogg/Vorbis (Xiph.org), KissFFT, fpng, QOI, stb_image and tinyexr
+(image saving and sky images), GLM, nv-codec-headers and the AMF headers
+(maths, NVIDIA and AMD video encoding).

@@ -18,3 +18,8 @@
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# CI work folder
+.ci/
+dist/
+out/

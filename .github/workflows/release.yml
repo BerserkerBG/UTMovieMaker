@@ -1,0 +1,154 @@
+# Builds UTMovieMaker, MMOpenGL and MMOpenAL from this repository and
+# attaches the zips to a draft release.
+#
+# Pushing a tag such as v097 builds that tag; the tag has to match the
+# version in UTMovieMaker/Classes/BM_Window.uc. Running the workflow by hand
+# (Actions > Release > Run workflow) makes a test build whose zips are kept
+# with the run instead.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows binaries and UTMovieMaker.u
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Work folders
+        run: |
+          echo "WORK=$RUNNER_TEMP/ci" >> "$GITHUB_ENV"
+          echo "DL=$RUNNER_TEMP/dl" >> "$GITHUB_ENV"
+
+      - name: Cached downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/dl
+          key: dl-windows-${{ hashFiles('ci/inputs.sh') }}
+
+      - name: Cached MSVC CRT and Windows SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/ci/tools-win/msvc
+          key: msvc-${{ hashFiles('ci/inputs.sh') }}
+
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            clang-20 lld-20 llvm-20 mingw-w64 nasm pkg-config make \
+            wine64 xvfb xauth p7zip-full unzip zip
+
+      - name: MMOpenGL.dll, MMOpenAL.dll, FFmpeg
+        run: bash ci/build_windows.sh "$RUNNER_TEMP/out/windows"
+
+      - name: UTMovieMaker.u
+        run: bash ci/build_u.sh "$RUNNER_TEMP/out/u"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows
+          path: ${{ runner.temp }}/out/windows
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: u
+          path: ${{ runner.temp }}/out/u
+          if-no-files-found: error
+
+  linux:
+    name: Linux binaries
+    # Ubuntu 22.04 (glibc 2.35) and GCC 12, as the game's own Linux build.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Work folders
+        run: |
+          echo "WORK=$RUNNER_TEMP/ci" >> "$GITHUB_ENV"
+          echo "DL=$RUNNER_TEMP/dl" >> "$GITHUB_ENV"
+
+      - name: Cached downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/dl
+          key: dl-linux-${{ hashFiles('ci/inputs.sh') }}
+
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends gcc-12 g++-12 libpulse-dev nasm pkg-config make unzip
+
+      - name: MMOpenGL.so, MMOpenAL.so, FFmpeg
+        run: bash ci/build_linux.sh "$RUNNER_TEMP/out/linux"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux
+          path: ${{ runner.temp }}/out/linux
+          if-no-files-found: error
+
+  release:
+    name: Zips and release
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: ${{ runner.temp }}/out
+
+      - name: Zips
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V=$GITHUB_REF_NAME; else V=$(bash ci/version.sh); fi
+          echo "V=$V" >> "$GITHUB_ENV"
+          WORK=$RUNNER_TEMP/ci bash ci/package.sh "$V" "$RUNNER_TEMP/out/windows" "$RUNNER_TEMP/out/linux" "$RUNNER_TEMP/out/u" dist
+
+      # Signed build provenance: anyone can check that a zip was built by
+      # this workflow from this commit (gh attestation verify <zip> -R <repo>).
+      # GitHub only offers this for public repositories on the Free plan.
+      - name: Provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: dist/*.zip
+
+      - name: Test build zips
+        if: ${{ github.ref_type != 'tag' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: UTMovieMaker-${{ env.V }}-test
+          path: dist
+          if-no-files-found: error
+
+      - name: Draft release
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          bash ci/notes.sh "$V" dist > "$RUNNER_TEMP/notes.md"
+          gh release create "$V" dist/*.zip dist/SHA256SUMS.txt \
+            --draft --verify-tag --title "UTMovieMaker $V" --notes-file "$RUNNER_TEMP/notes.md"
