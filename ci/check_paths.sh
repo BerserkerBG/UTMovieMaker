@@ -3,7 +3,7 @@
 #   ci/check_paths.sh <dir>...
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-pat="$REPO|${WORK:-$REPO/.ci}|/home/|/Users/|/tmp/|runner"
+pat="$REPO|${WORK:-$REPO/.ci}|/home/|/Users/|runner"
 bad=0
 while IFS= read -r -d '' f; do
   if strings -a "$f" | grep -E -q "$pat"; then

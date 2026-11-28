@@ -5,8 +5,8 @@
 #
 #   ci/build_windows.sh <out dir>
 #
-# Needs clang-$LLVM, lld-$LLVM, llvm-$LLVM (default 20), mingw-w64, nasm,
-# pkg-config, make, curl, git, unzip.
+# Needs clang-$LLVM, clang-tools-$LLVM (clang-cl), lld-$LLVM, llvm-$LLVM
+# (default 20), mingw-w64, nasm, pkg-config, make, curl, git, unzip.
 . "$(dirname "$0")/common.sh"
 OUT=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd)
 LLVM=${LLVM:-20}
@@ -14,7 +14,11 @@ T=$WORK/tools-win
 mkdir -p "$T"
 
 say "toolchain"
-for b in clang-cl lld-link llvm-lib llvm-dlltool llvm-readobj; do ln -sf "$(command -v $b-$LLVM)" "$T/$b"; done
+for b in clang-cl lld-link llvm-lib llvm-dlltool llvm-readobj; do
+  p=/usr/lib/llvm-$LLVM/bin/$b
+  [ -x "$p" ] || { echo "missing $p (packages clang-$LLVM clang-tools-$LLVM lld-$LLVM llvm-$LLVM)" >&2; exit 1; }
+  ln -sf "$p" "$T/$b"
+done
 export PATH=$T:$PATH
 if [ ! -f "$T/msvc/.done" ]; then
   fetch "$XWIN_TAR" "$XWIN_SHA" "$XWIN_URL"
