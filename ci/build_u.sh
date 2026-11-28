@@ -3,7 +3,7 @@
 #
 #   ci/build_u.sh <out dir>
 #
-# Needs wine64, xvfb (xvfb-run), p7zip-full, curl, unzip.
+# Needs wine, wine64, xvfb (xvfb-run), p7zip-full, curl, unzip.
 . "$(dirname "$0")/common.sh"
 OUT=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd)
 G=$WORK/ut-win
@@ -41,11 +41,13 @@ rm -f UTMovieMaker.u UCC.log
 
 say "UTMovieMaker.u"
 export WINEPREFIX=$WORK/wine
+command -v wine > /dev/null && command -v wineboot > /dev/null || { echo "wine not found (packages wine wine64)" >&2; exit 1; }
 # Wine runs with a clean environment; some inherited variables stop it from starting.
 W="env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin WINEPREFIX=$WINEPREFIX WINEDEBUG=-all WINEDLLOVERRIDES=mscoree,mshtml="
 [ -d "$WINEPREFIX" ] || $W wineboot -i > /dev/null 2>&1 || true
 # UCC asks once per new 469 import whether to save anyway.
 yes Y | $W timeout 1800 xvfb-run -a wine UCC.exe make -ini=ci.ini > "$WORK/ucc.out" 2>&1 || true
+[ -f UCC.log ] || { tail -60 "$WORK/ucc.out"; exit 1; }
 tr -d '\r' < UCC.log | grep -E '^(Error|Critical|Log: Success)' | head -40 || true
 tr -d '\r' < UCC.log | grep -q '^Log: Success - 0 error(s)' || { tail -60 "$WORK/ucc.out"; exit 1; }
 [ -f UTMovieMaker.u ]
