@@ -1,8 +1,8 @@
 # MMOpenGL: developer notes
 
 MMOpenGL is OldUnreal's OpenGL renderer (the SDK's `UTGLROpenGLDrv`)
-built as its own package, with recording features for demo movie making. It is
-meant for offline use; online play should use the stock renderer.
+built as its own package, with recording features for demo movie making. What
+it does in a net game is listed in `REVIEW.txt`.
 
 ## Layout
 

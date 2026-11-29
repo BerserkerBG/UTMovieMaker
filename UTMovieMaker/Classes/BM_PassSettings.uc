@@ -14,6 +14,7 @@
 //   X-Ray        the picture with X-ray (XRay)
 //   Echoes       the picture with the Echo Repeater's echoes (Echoes)
 //   Wireframe    the world as lines (Wire)
+//   Clean Plate  the shot with the action taken out (Clean)
 // - each effect as its own tab sets it up - and a Depth map row, which is
 // not drawn but read: the depth of the first pass, saved with it (the Depth
 // tab's "Save a depth map in takes", the same setting).
@@ -22,23 +23,24 @@
 // the whole take (bEnabled - so the Repeater keeps noting the recorder's
 // past, which it forgets when switched off), and hidden in the frames of the
 // passes that do not want it: the bHide flags, which the effects read
-// (BM_Matte.Frame, BM_XRay.Paint, BM_Repeater.Frame), and bWire, which
-// BM_WireSettings sends on. MM_Core sets them and puts everything back when
+// (BM_Matte.Frame, BM_XRay.Paint, BM_Repeater.Frame), bWire, which
+// BM_WireSettings sends on, and bClean, which BM_Clean reads. MM_Core sets them and puts everything back when
 // the take ends.
 //=============================================================================
 class BM_PassSettings extends Object
 	config(UTMovieMaker);
 
-const NumFx = 5;                    // the effect rows: 0 Main, 1 Matte, 2 X-Ray, 3 Echoes, 4 Wire
+const NumFx = 6;                    // the effect rows: 0 Main, 1 Matte, 2 X-Ray, 3 Echoes, 4 Wire, 5 Clean
 
-var config byte FxOn[5];            // 1: the effect row is ticked (bool arrays are not allowed)
+var config byte FxOn[6];            // 1: the effect row is ticked (bool arrays are not allowed)
 // Bloom (MMOpenGL's, set on the Render Settings tab) in the passes: 1 in a
-// pass with this: 0 Main, 1 Matte, 2 X-Ray, 3 Echoes, 4 Wire.
-var config byte BloomIn[5];
+// pass with this: 0 Main, 1 Matte, 2 X-Ray, 3 Echoes, 4 Wire, 5 Clean.
+var config byte BloomIn[6];
 
 // For the frame being drawn (not saved): the effects leave themselves out.
 var bool bHideMatte, bHideXRay, bHideRep;
 var bool bWire;                     // ... and the frame is drawn as wireframe
+var bool bClean;                    // ... and the frame is a clean plate
 var bool bInTake;                   // a take with passes is running
 var bool bBgMatte;                  // ... and its Matte pass is drawn behind the scenes, with its first pass (MOVIEMATTEBG)
 var bool bBgAlpha;                  // ... as an Alpha cutout (MOVIEMATTEBG 1 ALPHA=1): what is kept drawn as the game draws it, on transparency
@@ -56,7 +58,7 @@ var int  CurSlot;                   // the slot of the pass being drawn (-1: non
 // never one drawn before its pass was all set up.
 var int  FrameTag;
 
-// Pass slots: 0-4 the effect rows.
+// Pass slots: 0-5 the effect rows.
 static function bool SlotOn(int s)
 {
 	if (s < NumFx)
@@ -85,7 +87,7 @@ static function bool AnyOn()
 	return false;
 }
 
-// What slot s shows: 0 Matte, 1 X-Ray, 2 Echoes, 3 Wire.
+// What slot s shows: 0 Matte, 1 X-Ray, 2 Echoes, 3 Wire, 4 Clean.
 static function bool SlotHas(int s, int e)
 {
 	return s == e + 1;
@@ -114,6 +116,12 @@ static function string BaseName(int s)
 		if (N != "")
 			N = N $ "_";
 		N = N $ "Wire";
+	}
+	if (SlotHas(s, 4))
+	{
+		if (N != "")
+			N = N $ "_";
+		N = N $ "Clean";
 	}
 	if (N == "")
 		N = "Main";
@@ -188,6 +196,7 @@ static function ShowPass(int k)
 	default.bHideXRay = !SlotHas(s, 1);
 	default.bHideRep = !SlotHas(s, 2);
 	default.bWire = SlotHas(s, 3);
+	default.bClean = SlotHas(s, 4);
 }
 
 // Whether the pass being drawn has bloom (see BloomIn): -1 not in a take with passes.
@@ -199,7 +208,7 @@ static function int BloomNow()
 	if (!default.bInTake || default.CurSlot < 0)
 		return -1;
 	s = default.CurSlot;
-	for (e = 0; e < 4; e++)
+	for (e = 0; e < 5; e++)
 		if (SlotHas(s, e))
 		{
 			bAny = true;
@@ -218,6 +227,7 @@ static function HideNone()
 	default.bHideXRay = false;
 	default.bHideRep = false;
 	default.bWire = false;
+	default.bClean = false;
 }
 
 // Whether the first pass's own picture is to be saved: not when Main is
@@ -250,5 +260,6 @@ defaultproperties
 	BloomIn(2)=1
 	BloomIn(3)=1
 	BloomIn(4)=1
+	BloomIn(5)=1
 	CurSlot=-1
 }

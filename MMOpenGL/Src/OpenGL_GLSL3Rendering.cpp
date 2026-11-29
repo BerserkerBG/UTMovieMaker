@@ -105,6 +105,54 @@ static FGL::FTextureScale csLightScale;
 static FGL::FTexturePan   csLightPan;
 static FGL::FTextureScale csFogScale;
 static FGL::FTexturePan   csFogPan;
+
+// MMOpenGL: an atlased light or fog map has no border round it in the atlas,
+// and at a surface's edge the bilinear filter read the next lightmap's
+// texels: light bleeding in from another surface. Its UVs are kept to its
+// own frame's first and last texel centres (as CLAMP_TO_EDGE keeps a
+// lightmap of its own). The frame is found from the lightmap's own pan and
+// the atlas's (the atlas pan is the lightmap's moved by the frame's U, V).
+struct FMMAtlasClamp
+{
+	UBOOL On;
+	FLOAT U0, V0, U1, V1;   // normalized atlas UVs
+};
+static FMMAtlasClamp csLightClamp, csFogClamp;
+static FMMAtlasClamp MMAtlasClampOf( const FSurfaceInfo& Surface, const FSurfaceFacet& Facet, const FTextureInfo* Map)
+{
+	FMMAtlasClamp C;
+	C.On = 0;
+	if ( !Map || !FStaticBspInfoBase::IsAtlasID(Map->CacheID) || !Surface.Level || !Surface.Level->Model || !Facet.Polys )
+		return C;
+	UModel* Model = Surface.Level->Model;
+	const INT iNode = Facet.Polys->iNode;
+	if ( !Model->Nodes.IsValidIndex(iNode) )
+		return C;
+	const FLightMapIndex* LM = Model->GetLightMapIndex(Model->Nodes(iNode).iSurf);
+	if ( !LM || Map->UScale == 0.f || Map->VScale == 0.f || Map->USize <= 0 || Map->VSize <= 0 || LM->UClamp <= 0 || LM->VClamp <= 0 )
+		return C;
+	const FLOAT FU = (LM->Pan.X - Map->Pan.X) / Map->UScale;
+	const FLOAT FV = (LM->Pan.Y - Map->Pan.Y) / Map->VScale;
+	const INT U = appRound(FU), V = appRound(FV);
+	// not this surface's frame (a mover's brush, say): left as it is
+	if ( Abs(FU - U) > 0.01f || Abs(FV - V) > 0.01f || U < 0 || V < 0 || U + LM->UClamp > Map->USize || V + LM->VClamp > Map->VSize )
+		return C;
+	C.On = 1;
+	C.U0 = (U + 0.5f) / Map->USize;
+	C.V0 = (V + 0.5f) / Map->VSize;
+	C.U1 = (U + LM->UClamp - 0.5f) / Map->USize;
+	C.V1 = (V + LM->VClamp - 0.5f) / Map->VSize;
+	return C;
+}
+static inline FGL::FTextureUV MMAtlasClamped( const FMMAtlasClamp& C, FLOAT U, FLOAT V)
+{
+	if ( C.On )
+	{
+		U = Clamp(U, C.U0, C.U1);
+		V = Clamp(V, C.V0, C.V1);
+	}
+	return FGL::FTextureUV(U, V);
+}
 template <DWORD Attribs> void BufferComplexSurface( FGL::DrawBuffer::FComplexGLSL3& Complex, FSurfaceInfo& Surface, FSurfaceFacet& Facet)
 {
 	using namespace FGL::DrawBuffer;
@@ -129,11 +177,13 @@ template <DWORD Attribs> void BufferComplexSurface( FGL::DrawBuffer::FComplexGLS
 		{
 			csLightScale = *Surface.LightMap;
 			csLightPan   = FGL::FTexturePan(*Surface.LightMap,-0.5);
+			csLightClamp = MMAtlasClampOf(Surface, Facet, Surface.LightMap);
 		}
 		if ( Attribs & BT_Texture2 )
 		{
 			csFogScale = *Surface.FogMap;
 			csFogPan   = FGL::FTexturePan(*Surface.FogMap,-0.5);
+			csFogClamp = MMAtlasClampOf(Surface, Facet, Surface.FogMap);
 		}
 	}
 
@@ -169,9 +219,9 @@ template <DWORD Attribs> void BufferComplexSurface( FGL::DrawBuffer::FComplexGLS
 					if ( Attribs & BT_Texture0 )
 						StreamData(FGL::FTextureUV( U, V), Stream);
 					if ( Attribs & BT_Texture1 )
-						StreamData(FGL::FTextureUV( (U-csLightPan.UPan)*csLightScale.UScale, (V-csLightPan.VPan)*csLightScale.VScale), Stream);
+						StreamData(MMAtlasClamped(csLightClamp, (U-csLightPan.UPan)*csLightScale.UScale, (V-csLightPan.VPan)*csLightScale.VScale), Stream);
 					if ( Attribs & BT_Texture2 )
-						StreamData(FGL::FTextureUV( (U-csFogPan.UPan)*csFogScale.UScale, (V-csFogPan.VPan)*csFogScale.VScale), Stream);
+						StreamData(MMAtlasClamped(csFogClamp, (U-csFogPan.UPan)*csFogScale.UScale, (V-csFogPan.VPan)*csFogScale.VScale), Stream);
 					StreamData(FGL::uint8x4(TextureLayers), Stream);
 					if ( Attribs & (BT_Texture1|BT_Texture2) )
 						StreamData(FGL::uint8x4(LightInfo), Stream);

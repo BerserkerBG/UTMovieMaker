@@ -851,7 +851,31 @@ inline void FFragmentShaderWriter::WriteBaseTexture(FCharWriter& Out)
 		return;
 
 	Out <<     "    // Base Texture" END_LINE;
-	Out <<     "    vec4 BaseColor = texture(Texture0, FragTexCoords0, LodBias);" END_LINE;
+	if ( Flags & FGL::Program::Crisp )
+	{
+		// MMOpenGL: HUD lock, crisp - each texel a flat square, smoothed
+		// over one screen pixel at its edges (sharp bilinear)
+		Out << "    vec2 CrispSize = vec2(textureSize(Texture0, 0).xy);" END_LINE
+		       "    vec2 CrispPx = FragTexCoords0.xy * CrispSize;" END_LINE
+		       "    vec2 CrispSeam = floor(CrispPx + 0.5);" END_LINE
+		       "    CrispPx = CrispSeam + clamp((CrispPx - CrispSeam) / max(fwidth(CrispPx), vec2(1e-5)), -0.5, 0.5);" END_LINE
+		       "    vec4 BaseColor = texture(Texture0, vec3(CrispPx / CrispSize, FragTexCoords0.z), LodBias);" END_LINE;
+	}
+	else if ( Flags & FGL::Program::TextEdge )
+	{
+		// MMOpenGL: HUD lock, text - the bilinear alpha read as the letter's
+		// outline: the edge where it crosses 0.5, anti-aliased over one
+		// screen pixel; colour un-premultiplied and premultiplied again by
+		// the new cover (the draw blends as PF_Highlighted)
+		Out << "    vec4 BaseColor = texture(Texture0, FragTexCoords0, LodBias);" END_LINE
+		       "    float EdgeA = BaseColor.a;" END_LINE
+		       "    float EdgeW = max(fwidth(EdgeA), 1e-4) * 0.5;" END_LINE
+		       "    float EdgeCover = smoothstep(0.5 - EdgeW, 0.5 + EdgeW, EdgeA);" END_LINE
+		       "    BaseColor.rgb = clamp(BaseColor.rgb / max(EdgeA, 1e-3), 0.0, 1.0) * EdgeCover;" END_LINE
+		       "    BaseColor.a = EdgeCover;" END_LINE;
+	}
+	else
+		Out << "    vec4 BaseColor = texture(Texture0, FragTexCoords0, LodBias);" END_LINE;
 
 	if ( Flags & FGL::Program::AlphaTest )
 	{

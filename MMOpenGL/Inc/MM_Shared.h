@@ -63,6 +63,11 @@ uint8_t* MMBgReadLast(INT L, INT& OutW, INT& OutH, INT FallW, INT FallH);
 extern INT    GMMFrameTag;          // MOVIEFRAMETAG: tag requested by the mod
 extern INT    GMMFrameTagDraw;      // tag of the frame being drawn (taken in Lock)
 extern UBOOL  GMMNoSwap;            // MOVIESWAP 0: frames not presented during a take
+// A take's time per frame, by where it went (reported at its end: MMCaptureEnd).
+enum { MMPROF_LOCK, MMPROF_UNLOCK, MMPROF_CAPTURED, MMPROF_END };
+void   MMProfMark(INT Stage);
+UBOOL  MMShowThisFrame();           // whether this frame is presented (MOVIESWAP, and the unpaced take's limit)
+UBOOL  MMTimeUnpaced();             // a take on the take clock held to no pace (Fast as possible: MM_Time.cpp)
 extern UBOOL  GMMHideHud;           // MOVIEHUD 0: nothing after the world except menus/console
 extern UBOOL  GMMWorldDone;         // EndFlash reached this frame
 extern UBOOL  GMMBloomFaint;        // additive draws drop their dim parts (bloom's tagging draw: MM_Bloom.cpp)
@@ -73,6 +78,10 @@ extern UBOOL  GMMReadSkip;          // MOVIEREADBACK 0: frames are not read back
 // MOVIERES W H: the game renders at W x H into GMMResFBO; the window shows it
 // letterboxed. 0 0 is off.
 extern INT    GMMResW, GMMResH;
+extern INT    GMMHudLock;           // MOVIERES ... HUDLOCK=1: the HUD laid out at the window's size and scaled up
+extern INT    GMMHudFilter;         // ... HUDFILTER= 0 smooth, 1 crisp, 2 nearest neighbour
+extern FLOAT  GMMHudScale;          // this frame's HUD scale (1: none) - set at EndFlash
+void MMHudSpan(FLOAT& A, FLOAT& L);  // a span of the HUD scaled, its ends on whole pixels
 extern UBOOL  GMMResActive;
 extern INT    GMMResSavedX, GMMResSavedY;
 extern GLuint GMMResFBO, GMMResTex;
@@ -128,6 +137,9 @@ UBOOL MMWireColourIs(INT Colour);
 extern UBOOL  GMMMatte;             // MOVIEMATTE 1: the frame is drawn as the matte
 extern UBOOL  GMMMatteBgDrawing;    // drawing into the matte layer now
 extern FPlane GMMMatteCol;          // colour of the next draw (W 1: used)
+extern UBOOL  GMMClean;             // MOVIECLEAN 1: the frame is a clean plate
+extern UBOOL  GMMCleanGun;          // ... without the first-person gun
+extern UBOOL  GMMCleanDecals;       // ... without decals
 
 void  MMMatteFrame(UViewport* Viewport);
 INT   MMMatteRule(INT Kind, DWORD PolyFlags);

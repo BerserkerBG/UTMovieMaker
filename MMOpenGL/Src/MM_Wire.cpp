@@ -565,6 +565,15 @@ INT UOpenGLRenderDevice::MMWireBegin(INT Kind, DWORD PolyFlags)
 		MMDepthPoint();
 	if ( GMMDepthViewNow && Kind == 3 && !MMDepthWeapon() )
 		return 0;
+	// Clean plate: no first-person gun (even after the world: some views
+	// draw it after EndFlash), no decals.
+	if ( GMMClean && !GIsEditor )
+	{
+		if ( Kind == 3 && GMMCleanGun )
+			return 0;
+		if ( Kind != 0 && GMMCleanDecals && (GUglyHackFlags & HACKFLAGS_DrawingDecal) && !GMMWorldDone )
+			return 0;
+	}
 	// Matte frame: each world draw coloured, normal or skipped (MM_Matte.cpp).
 	if ( GMMMatte && !GMMWireNow && !GMMWorldDone && !GIsEditor )
 	{

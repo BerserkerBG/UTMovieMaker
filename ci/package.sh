@@ -28,11 +28,11 @@ zipdir() {  # zipdir <dir> <zip>
   (cd "$1" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | zip -q -X -9 -@ "$2")
 }
 
-rm -f "$DIST"/*.zip "$DIST"/SHA256SUMS.txt
+rm -f "$DIST"/*.zip
 stage "$WORK/stage-win" "$WIN"; zipdir "$WORK/stage-win" "$DIST/UTMovieMaker-${V}_64bit_Windows.zip"
 stage "$WORK/stage-linux" "$LIN"; zipdir "$WORK/stage-linux" "$DIST/UTMovieMaker-${V}_64bit_Linux.zip"
 if git -C "$REPO" rev-parse --git-dir > /dev/null 2>&1; then
   git -C "$REPO" archive --format=zip --prefix="UTMovieMaker-${V}_Source/" -o "$DIST/UTMovieMaker-${V}_Source.zip" HEAD
 fi
-(cd "$DIST" && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+(cd "$DIST" && sha256sum *.zip)
 for z in "$DIST"/*_64bit_*.zip; do echo "--- $(basename "$z")"; unzip -l "$z" | tail -n +4 | head -n -2; done

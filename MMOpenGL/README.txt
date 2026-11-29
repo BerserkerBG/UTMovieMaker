@@ -1,80 +1,128 @@
-MMOpenGL v080 - an OpenGL renderer for making movies from UT demos
-==========================================================================
-For Unreal Tournament with patch 469f or newer, 64-bit (Windows x64 or
-Linux x64).
+MMOpenGL
+========
 
-INSTALL
-  Extract all files in your UnrealTournament/System folder, the MMOpenGL
-  folder with them (the FFmpeg libraries, only needed for video takes;
-  the renderer runs without them). On Windows that is the folder with the
-  64-bit UnrealTournament.exe, on Linux the one with ut-bin-amd64.
+MMOpenGL is the renderer of UTMovieMaker. It is built from OldUnreal's
+OpenGL renderer (UTGLR) and extends it with everything UTMovieMaker films
+with: every frame saved by the renderer itself as images or video, motion
+blur, render passes, alpha mattes, depth maps, clean plates, X-ray,
+wireframe and custom resolutions. On top of that it improves the game's
+look with colour grading, bloom and custom skies.
 
-  If an older MMOpenGL.int or MMOpenGL_Settings.int is in
-  SystemLocalized/int, delete it: the game reads that folder first.
+It works on its own as well. You can use it as your everyday renderer in
+any game, online too.
 
-  Then pick "MMOpenGL" under Preferences > Rendering, or set in
-  UnrealTournament.ini (on Linux ~/.utpg/System/UnrealTournament.ini),
-  [Engine.Engine]:
-    GameRenderDevice=MMOpenGL.MMOpenGLRenderDevice
-  Its settings have their own section,
-    [MMOpenGL.MMOpenGLRenderDevice]
-  and start as the stock OpenGL renderer's defaults (copy that section's
-  lines over if you had tuned it).
 
-WHAT IT ADDS (everything else is the stock 469 OpenGL renderer)
-  Everything UTMovieMaker records with: frame-exact takes saved by the
-  renderer itself as images or video files (with the take's sound), motion
-  blur, bloom and colour grading, custom skies, alpha matte, depth maps,
-  wireframe and X-ray, all set from UTMovieMaker's window. Every console
-  command and setting it adds is listed in REVIEW.txt (in the source).
-  Two of them are useful on their own:
+Requirements
+------------
+Unreal Tournament with OldUnreal's patch 469f or newer, 64-bit version
+(Windows x64 or Linux x64), and a graphics card with OpenGL 3.3.
 
-  1. Paced frame limiter
-     FrameLimit=60      in the renderer's section (0 = off), or the console
-                        command  MOVIELIMIT 60
-     Keeps a schedule: frame n goes to the screen at start + n/60. It sleeps
-     on a high-resolution timer until just before the deadline, spins the
-     last moment, and makes sure the frame is finished before it waits, so
-     what is held is the finished picture. A frame that is too slow to make
-     its deadline starts a new schedule (no short catch-up frame after it).
-     While it is on, the game's own FrameRateLimit is ignored, but set that
-     to 0 anyway. VSync settings work as before.
-     MOVIESTATS         how evenly the last frames (up to 1200) went to the
-                        screen: average, spread, 1%/50%/99%, longest
-     MOVIESTATS RESET   start counting again (e.g. after loading a map)
 
-  2. Take clock
-     MOVIECLOCK 60      from now on every frame moves the world by exactly
-                        1/60 s, however long the frame really took
-     MOVIECLOCK 0       back to real time
-     MOVIECLOCK         say what it is doing
-     UTMovieMaker uses it on its own: the take locks it at
-     the capture rate and gives it back at the end. Nothing is paced while it
-     is locked. You do not normally type it yourself.
+Install
+-------
+1. Extract all files in your UnrealTournament/System folder, the MMOpenGL
+   folder with them (the FFmpeg libraries, needed only to record video
+   files).
+2. Start the game. In Preferences > Rendering, select MMOpenGL, then
+   restart the game.
+If an older MMOpenGL.int or MMOpenGL_Settings.int is in
+System\SystemLocalized\int, delete it: the game reads that folder first.
 
-SOURCE
-  Video: FFmpeg 7.1.1 (LGPL 2.1+), loaded at run time (Src\MM_Video.cpp).
-  Source\MMOpenGL\ThirdParty\FFmpeg\ has its complete source, its licence and how
-  the DLLs were built (FFmpeg_README.txt); its headers, needed to build the
-  renderer, are in Source\MMOpenGL\Inc\ext\ffmpeg.
-  Encoders in Source\MMOpenGL\Inc\ext: fpng (Rich Geldreich, public domain), QOI
-  (Dominic Szablewski, MIT - qoi_LICENSE.txt), stb_image_write (Sean
-  Barrett, public domain).
-  Sky image readers, same folder: stb_image (Sean Barrett, public domain),
-  tinyexr (Syoyo Fujita and contributors, 3-clause BSD - its licence is at
-  the top of tinyexr.h).
-  Source\MMOpenGL\ is the UTGLR OpenGL renderer from the OldUnreal 469f SDK with
-  the package renamed, plus the MM_*.cpp files and a few lines where they
-  are called (see DEVELOPERS.md). The UTGLR renderer is by Chris Dohnal (included
-  in OldUnreal's patches with his permission), on top of Epic's OpenGL
-  renderer (Daniel Vogel, Loki Software); Epic's files are licensed for
-  personal, non-commercial use.
-  build_linux_x64.sh builds MMOpenGL.so: GCC 12 on Ubuntu 22.04 (the
-  compiler and C library the 469f Linux build uses), linked against the
-  game's Core.so, Engine.so, Render.so and libSDL3; SDL3's headers only.
-  build_ffmpeg_linux.sh builds the Linux FFmpeg libraries, same
-  configuration as the Windows ones.
-  build_windows_x64.sh builds MMOpenGL.dll: clang-cl 20, lld-link,
-  the MSVC CRT and Windows SDK via xwin, the 469f SDK's x64 libraries, and
-  one header patch (Core\Inc\UnX86.h line 175: the __m128 operators are
-  skipped for clang, which has them built in).
+
+Recording
+---------
+While UTMovieMaker records, MMOpenGL saves every frame itself, straight
+from the graphics card, encoding on several threads:
+  Images          PNG, QOI, JPG, TGA, BMP
+  Lossless video  MagicYUV, UT Video, FFV1
+  Editing video   ProRes 4444, DNxHR 444
+  Small video     H.264, H.265 and AV1 on NVIDIA and AMD cards, H.264 and
+                  H.265 through Windows, MPEG-4 on any PC
+The take's sound from MMOpenAL goes into the video file.
+
+The game runs on the recording's own clock: every frame moves the world by
+exactly one frame of the footage, however long it took to draw, so no
+frame is ever dropped and the footage is perfectly smooth. Animated
+textures, fire, water and effects follow the same clock.
+
+
+What it adds
+------------
+All of these are on UTMovieMaker's Video Settings tab (Render Settings).
+
+ Everywhere, online too
+  Colour grading  Exposure, contrast, saturation, vibrance, temperature,
+                  tint and a colour filter.
+  Bloom           Glow around bright pixels, in up to three layers, each
+                  with its own source, blending mode, threshold, radius
+                  and colour.
+  Brighter Pawns  Makes players, bots and monsters brighter while the rest
+                  of the level stays as the mapper lit it.
+  High mesh detail  Stops distant meshes from losing detail.
+  Sprites don't stack  Stops overlapping smoke and explosions from adding
+                  up to white.
+  Lightmap atlas  Packs the level's lightmaps into a few large textures,
+                  which can improve performance, without light bleeding
+                  onto the edges of surfaces.
+  Supersampling   Renders at a higher resolution and scales down.
+
+ Offline games and demos
+  Replace the sky Replaces the level's sky with a panorama image (HDRI or
+                  any 2:1 picture), with its own exposure, contrast,
+                  saturation, rotation and tint.
+
+ Demos
+ Alpha matte, depth map, clean plate, X-ray, wireframe, motion blur and
+ custom resolutions (with HUD Lock) are set up in UTMovieMaker's window
+ and work while a demo plays.
+
+
+Paced frame limiter
+-------------------
+A frame limiter that keeps every frame on schedule, for smooth play at a
+steady frame rate. Frame n goes to the screen at exactly start + n/60, so
+small delays never add up, and a frame that misses its moment starts a new
+schedule instead of a rushed catch-up frame. It is not used while filming
+a demo: Recording speed on the Movie Maker tab decides how fast a
+recording runs.
+  FrameLimit=60   in the renderer's settings (0 = off), or the console
+                  command MOVIELIMIT 60. While it is on, the game's own
+                  FrameRateLimit is not used; set that to 0.
+  MOVIESTATS      how evenly the last frames went to the screen: average,
+                  spread, 1%/50%/99% and the longest.
+  MOVIESTATS RESET  starts counting again (for example after loading a
+                  map).
+
+
+Settings
+--------
+MMOpenGL's settings are in System\UnrealTournament.ini (on Linux
+~/.utpg/System/UnrealTournament.ini), under
+[MMOpenGL.MMOpenGLRenderDevice]. UTMovieMaker's window sets them for you.
+REVIEW.txt in the source lists every console command and setting it adds.
+
+
+Source and credits
+------------------
+The source is in the UTMovieMaker source download, in MMOpenGL. It is the
+UTGLR OpenGL renderer from OldUnreal's 469f SDK with the package renamed,
+plus the MM_*.cpp files and the lines where they are called (see
+DEVELOPERS.md).
+The UTGLR renderer is by Chris Dohnal (included in OldUnreal's patches
+with his permission), on top of Epic's OpenGL renderer (Daniel Vogel, Loki
+Software). Epic's files are licensed for personal, non-commercial use.
+
+Video: FFmpeg 7.1.1 (LGPL 2.1 or later), loaded only when a video
+recording starts. MMOpenGL\ThirdParty\FFmpeg\ in the source has its
+complete source, its licence and how the libraries were built
+(FFmpeg_README.txt).
+Images: fpng (Rich Geldreich, public domain), QOI (Dominic Szablewski,
+MIT, qoi_LICENSE.txt), stb_image_write (Sean Barrett, public domain).
+Sky images: stb_image (Sean Barrett, public domain), tinyexr (Syoyo Fujita
+and contributors, 3-clause BSD, licence at the top of tinyexr.h). All in
+MMOpenGL\Inc\ext.
+
+Windows: built with clang-cl 20 and lld-link against the 469f SDK, the
+MSVC runtime and the Windows SDK (build/build_windows_x64.sh). Linux:
+built with GCC 12 on Ubuntu 22.04 against the game's own libraries
+(build/build_linux_x64.sh). The FFmpeg libraries: build_ffmpeg_*.sh.

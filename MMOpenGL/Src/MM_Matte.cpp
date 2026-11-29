@@ -37,6 +37,10 @@
 	has it (PNG, QOI, TGA, MagicYUV, UTVideo, FFV1, ProRes 4444).
 
 	Game state is never changed: no skins or textures are swapped.
+
+	Clean plate (MOVIECLEAN 1 GUN=0|1 DECALS=0|1): the frame as the game
+	draws it, without the first-person gun (GUN=1) and decals (DECALS=1).
+	UTMovieMaker leaves the other actors out itself, by their DrawType.
 =============================================================================*/
 
 #include "OpenGLDrv.h"
@@ -49,6 +53,9 @@ INT    GMMMatteSprites = 1;     // sprites: 0 not drawn, 1 black, 2 as ever
 FPlane GMMMatteCol(0, 0, 0, 0); // the colour of the draw about to be made (W 1: put in)
 UTexture* GMMMatteTex = nullptr;   // (the texture of the mesh draw about to be made; not used now)
 static INT GMMMatteRuleNow = -3;   // the rule of the draw about to be made (MMMatteRule)
+UBOOL  GMMClean = 0;            // MOVIECLEAN 1: the frame is a clean plate
+UBOOL  GMMCleanGun = 0;         // ... without the first-person gun
+UBOOL  GMMCleanDecals = 0;      // ... without decals
 
 
 // BM_Colours's colours, in its order.
@@ -150,9 +157,25 @@ INT MMMatteRule(INT Kind, DWORD PolyFlags)
 	return 1;
 }
 
-// MOVIEMATTE 0|1 [GUN=n] [SPRITES=n]; MOVIEMATTEBG 0|1; MOVIEMATTERULES name=rule ...
+// MOVIEMATTE 0|1 [GUN=n] [SPRITES=n]; MOVIEMATTEBG 0|1; MOVIEMATTERULES name=rule ...;
+// MOVIECLEAN 0|1 [GUN=0|1] [DECALS=0|1]
 UBOOL MMMatteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 {
+	if ( ParseCommand(&Cmd, TEXT("MOVIECLEAN")) )
+	{
+		while ( *Cmd == ' ' )
+			Cmd++;
+		if ( *Cmd )
+		{
+			GMMClean = appAtoi(Cmd) != 0;
+			Parse(Cmd, TEXT("GUN="), GMMCleanGun);
+			Parse(Cmd, TEXT("DECALS="), GMMCleanDecals);
+		}
+		Ar.Logf(TEXT("MMOpenGL: clean plate %ls%ls%ls"), GMMClean ? TEXT("on") : TEXT("off"),
+			(GMMClean && GMMCleanGun) ? TEXT(", no first-person gun") : TEXT(""),
+			(GMMClean && GMMCleanDecals) ? TEXT(", no decals") : TEXT(""));
+		return 1;
+	}
 	if ( ParseCommand(&Cmd, TEXT("MOVIEMATTERULES")) )
 	{
 		RuleNames.Empty();

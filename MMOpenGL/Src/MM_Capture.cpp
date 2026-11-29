@@ -31,11 +31,17 @@
 
 #ifdef _WIN32
 	#include <windows.h>
+	#include <shellapi.h>
 #else
 	#include <sys/stat.h>
 	#include <sys/types.h>
 	#include <sys/statvfs.h>
+	#include <sys/wait.h>
 	#include <unistd.h>
+	#include <spawn.h>
+	#include <stdlib.h>
+	#include <thread>
+	extern char** environ;
 #endif
 
 INT    GMMFrameTag = 0, GMMFrameTagDraw = 0;
@@ -44,6 +50,8 @@ UBOOL  GMMHideHud = 0;
 UBOOL  GMMWorldDone = 0;
 UBOOL  GMMReadSkip = 0;
 INT    GMMResW = 0, GMMResH = 0;
+INT    GMMHudLock = 0, GMMHudFilter = 0;
+FLOAT  GMMHudScale = 1.f;
 UBOOL  GMMResActive = 0;
 INT    GMMResSavedX = 0, GMMResSavedY = 0;
 GLuint GMMResFBO = 0, GMMResTex = 0;
@@ -196,6 +204,84 @@ namespace MMCapDev
 	{
 		return appSecondsNew();
 	}
+}
+
+/*-----------------------------------------------------------------------------
+	A take's time per frame. Lock to Unlock is the drawing (Render.dll's
+	work on the level and ours, and the driver's); Unlock up to the
+	capture's end is the copy out; the rest of Unlock is the notes, pacing
+	and presenting; from the end of one Unlock to the next Lock is the game
+	(the engine's tick, scripts, sound). Only while a take runs.
+-----------------------------------------------------------------------------*/
+
+namespace MMProf
+{
+	static DOUBLE Mark[4] = {};
+	static DOUBLE Sum[4]  = {};   // game, drawing, capture, showing
+	static INT    Frames  = 0;
+	static INT    Shown   = 0;
+	static DOUBLE LastShown = -1.0;
+	static UBOOL  bRun    = 0;
+
+	static void Reset()
+	{
+		for (INT i = 0; i < 4; i++)
+			Mark[i] = Sum[i] = 0.0;
+		Frames = Shown = 0;
+		LastShown = -1.0;
+		bRun = 0;
+	}
+}
+
+void MMProfMark(INT Stage)
+{
+	using namespace MMProf;
+	if (!MMCapDev::bOn)
+	{
+		bRun = 0;
+		return;
+	}
+	const DOUBLE T = appSecondsNew();
+	if (Stage == MMPROF_LOCK)
+	{
+		if (bRun && Mark[MMPROF_END] > 0.0)
+			Sum[0] += T - Mark[MMPROF_END];
+		Mark[MMPROF_LOCK] = T;
+		Mark[MMPROF_UNLOCK] = Mark[MMPROF_CAPTURED] = 0.0;
+		bRun = 1;
+		return;
+	}
+	if (!bRun)
+		return;
+	Mark[Stage] = T;
+	if (Stage == MMPROF_END && Mark[MMPROF_UNLOCK] > 0.0)
+	{
+		const DOUBLE C = Mark[MMPROF_CAPTURED] > 0.0 ? Mark[MMPROF_CAPTURED] : Mark[MMPROF_UNLOCK];
+		Sum[1] += Mark[MMPROF_UNLOCK] - Mark[MMPROF_LOCK];
+		Sum[2] += C - Mark[MMPROF_UNLOCK];
+		Sum[3] += T - C;
+		Frames++;
+	}
+}
+
+// A take on the unpaced clock shows at most 30 frames a second of real
+// time: presenting every one costs a copy to the window and a swap per
+// frame, for frames nobody needs to see.
+UBOOL MMShowThisFrame()
+{
+	using namespace MMProf;
+	if (GMMNoSwap)
+		return 0;
+	if (MMCapDev::bOn && MMTimeUnpaced())
+	{
+		const DOUBLE T = appSecondsNew();
+		if (LastShown >= 0.0 && T - LastShown < 1.0 / 30.0)
+			return 0;
+		LastShown = T;
+	}
+	if (MMCapDev::bOn)
+		Shown++;
+	return 1;
 }
 
 namespace MMCapDev
@@ -1293,6 +1379,44 @@ static void TakeOptions(const TCHAR* Cmd, INT& Fmt, INT& Quality, FString& Path,
 #endif
 }
 
+// Whether a folder is there.
+static UBOOL FolderExists(const FString& Folder)
+{
+#ifdef _WIN32
+	const DWORD A = GetFileAttributesW(*MMCapDev::FullPath(Folder));
+	return A != INVALID_FILE_ATTRIBUTES && (A & FILE_ATTRIBUTE_DIRECTORY);
+#else
+	char Utf[4096];
+	strncpy(Utf, appToAnsi(*Folder), sizeof(Utf) - 1);
+	Utf[sizeof(Utf) - 1] = 0;
+	struct stat St;
+	return stat(Utf, &St) == 0 && S_ISDIR(St.st_mode);
+#endif
+}
+
+// Folder shown in the system's file manager: Explorer on Windows, the
+// desktop's own (xdg-open) on Linux, without waiting for it.
+static UBOOL OpenFolder(const FString& Folder)
+{
+#ifdef _WIN32
+	const FString Full = MMCapDev::FullPath(Folder);
+	return (INT_PTR)ShellExecuteW(nullptr, L"open", *Full, nullptr, nullptr, SW_SHOWNORMAL) > 32;
+#else
+	char Utf[4096];
+	strncpy(Utf, appToAnsi(*Folder), sizeof(Utf) - 1);
+	Utf[sizeof(Utf) - 1] = 0;
+	char Real[PATH_MAX];
+	const char* Arg = realpath(Utf, Real) ? Real : Utf;
+	char Prog[] = "xdg-open";
+	char* Argv[] = { Prog, (char*)Arg, nullptr };
+	pid_t Pid = 0;
+	if (posix_spawnp(&Pid, Prog, nullptr, nullptr, Argv, environ) != 0)
+		return 0;
+	std::thread([Pid]() { int St; waitpid(Pid, &St, 0); }).detach();
+	return 1;
+#endif
+}
+
 // COMPRESS=1 in a take's or live recording's options (set at its start only)
 static void TakeCompact(const TCHAR* Cmd)
 {
@@ -1399,6 +1523,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureBegin(FString& Reply, const TCHAR* Options)
 	TagOf[0] = TagOf[1] = DTagOf[0] = DTagOf[1] = -1;
 	Last = -1;
 	StartTime = Seconds();
+	MMProf::Reset();
 	bOn = 1;
 	Reply = FString::Printf(TEXT("MMOpenGL: capture %ls to %ls (%ls, %i threads)"), *TakeName, *Folder, MMCap::Name(Format),
 		MMCap::IsVideo(Format) ? MMVid::Threads() : MMCap::Threads());
@@ -1436,6 +1561,13 @@ UBOOL UOpenGLRenderDevice::MMCaptureEnd(FString& Reply)
 		Reply += FString::Printf(TEXT(", %i times a frame was drawn again before its pass was ready"), NotReady);
 	if (DepthOn)
 		Reply += FString::Printf(TEXT(", %i depth maps"), DepthQueued);
+	if (MMProf::Frames > 0)
+	{
+		const DOUBLE F = 1000.0 / (DOUBLE)MMProf::Frames;
+		Reply += FString::Printf(TEXT(", per frame: game %.1f ms, drawing %.1f ms, capture %.1f ms, showing %.1f ms (%i of %i frames shown)"),
+			MMProf::Sum[0] * F, MMProf::Sum[1] * F, MMProf::Sum[2] * F, MMProf::Sum[3] * F,
+			MMProf::Shown, MMProf::Frames);
+	}
 	if (S.WaitSeconds >= 0.05)
 		Reply += FString::Printf(TEXT(", %.1f s of it waiting for the frames to be written (more Recording Threads or a faster format would make the take quicker)"), S.WaitSeconds);
 	if (MMCap::IsVideo(Format))
@@ -1886,6 +2018,16 @@ UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
 	MMNoteExec(*Note, *GNull);
 	Reply = FString::Printf(TEXT("MMOpenGL: live recording %ls to %ls (%ls%ls%ls)"), *TakeName, *Folder, *MMLive::Says,
 		SoundHow[0] ? TEXT("; sound: ") : TEXT(""), SoundHow);
+
+	// UNPAUSE=1: a paused single-player game plays as the recording starts
+	// (never an online one: its pause is the server's)
+	INT Unpause = 0;
+	if (Parse(Options, TEXT("UNPAUSE="), Unpause) && Unpause && Viewport && Viewport->Actor && Viewport->Actor->Level
+		&& Viewport->Actor->Level->NetMode == NM_Standalone && Viewport->Actor->Level->Pauser.Len())
+	{
+		Viewport->Actor->Level->Pauser = TEXT("");
+		Reply += TEXT(" - unpaused");
+	}
 	return 1;
 }
 
@@ -2256,11 +2398,18 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			W = appAtoi(A);
 		if (ParseToken(Cmd, B, ARRAY_COUNT(B), 0))
 			H = appAtoi(B);
+		// HUDLOCK=1 [HUDFILTER=0|1|2]: see MMHudLockFrame (MM_Device.cpp)
+		GMMHudLock = 0;
+		GMMHudFilter = 0;
+		Parse(Cmd, TEXT("HUDLOCK="), GMMHudLock);
+		Parse(Cmd, TEXT("HUDFILTER="), GMMHudFilter);
+		GMMHudFilter = Clamp(GMMHudFilter, 0, 2);
 		if (W >= 64 && H >= 64 && W <= 16384 && H <= 16384 && GetContextType() == CONTEXTTYPE_GL3)
 		{
 			GMMResW = W & ~1;
 			GMMResH = H & ~1;
-			Ar.Logf(TEXT("MMOpenGL: recording resolution %ix%i"), GMMResW, GMMResH);
+			Ar.Logf(TEXT("MMOpenGL: recording resolution %ix%i%ls"), GMMResW, GMMResH,
+				GMMHudLock ? (GMMHudFilter == 2 ? TEXT(", HUD lock (nearest neighbour)") : GMMHudFilter == 1 ? TEXT(", HUD lock (crisp)") : TEXT(", HUD lock (smooth)")) : TEXT(""));
 		}
 		else
 		{
@@ -2405,6 +2554,21 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Reply = FString::Printf(TEXT("MMOpenGL: next %ls in %ls"), *Next, *FullPath(Base));
 			Ar.Log(*Reply);   // asked for often: console only
 			return 1;
+		}
+		else if (ParseCommand(&Cmd, TEXT("OPEN")))
+		{
+			// The takes' folder (PATH=, or CapturePath) shown in the system's
+			// file manager, if it is there (a take makes it).
+			INT Fmt = Clamp<INT>(CaptureFormat, 0, MMCap::FMT_MAX - 1), Q = CaptureQuality;
+			FString Path = CapturePath, Base, Name;
+			TakeOptions(Cmd, Fmt, Q, Path, Name);
+			NextTake(Path, Base, Name);
+			if (!FolderExists(Base))
+				Reply = FString::Printf(TEXT("MMOpenGL: no folder %ls yet"), *FullPath(Base));
+			else if (OpenFolder(Base))
+				Reply = FString::Printf(TEXT("MMOpenGL: opened %ls"), *FullPath(Base));
+			else
+				Reply = FString::Printf(TEXT("MMOpenGL: could not open %ls"), *FullPath(Base));
 		}
 		else if (ParseCommand(&Cmd, TEXT("LIBS")))
 		{

@@ -150,5 +150,5 @@ jobs:
           PRIVATE: ${{ github.event.repository.private }}
         run: |
           bash ci/notes.sh "$V" dist > "$RUNNER_TEMP/notes.md"
-          gh release create "$V" dist/*.zip dist/SHA256SUMS.txt \
+          gh release create "$V" dist/*.zip \
             --draft --verify-tag --title "UTMovieMaker $V" --notes-file "$RUNNER_TEMP/notes.md"

@@ -1,12 +1,13 @@
-UTMovieMaker v097
+UTMovieMaker v098
 =================
 
 UTMovieMaker is made for filming high-quality footage from Unreal
-Tournament demos with the purpose of movie making. It renders every
-single frame without drops, so the game may run slower than real time
-while filming. In return, no frame is ever dropped and the footage is
-perfectly smooth. The full toolset works only with demo play (using the
-Demo Manager, udemo). Live games can be recorded as well.
+Tournament demos with the purpose of movie making. It records every
+single frame, however long each one takes to render, so the footage is
+always perfectly smooth, even at settings your PC couldn't play in real
+time. The full toolset works only in demo play, using the Demo Manager
+(udemo) that comes with OldUnreal's 469 patch. Live games can be recorded
+as well.
 
 UTMovieMaker comes with its own renderer (MMOpenGL) and audio driver
 (MMOpenAL), each with its own readme. This mod requires you to have both
@@ -40,29 +41,30 @@ MMOpenGL and MMOpenAL: see their readmes.
 
 Quick guide
 -----------
-1. Renderer and sound - in Preferences, select MMOpenGL as the renderer
-   and MMOpenAL as the audio driver, then restart the game.
-2. Play a demo - using the Demo Manager (udemo).
-3. Open the window - from the Mod menu, or with the Open UTMM key set on
-   the Movie Maker tab.
-4. Choose your settings - on the Movie Maker tab, set the frame rate,
+Before you start, make sure MMOpenGL is your renderer and MMOpenAL your
+audio driver (see Install).
+
+1. Play a demo - using the Demo Manager (udemo).
+2. Open the UTMovieMaker window - from the Mod menu, or with the Open UTMM
+   key set on the Movie Maker tab.
+3. Choose your settings - on the Movie Maker tab, set the frame rate,
    output format and resolution. Turn on motion blur or any other effects
    you want.
-5. Decide from where you want to start recording - a recording begins at
+4. Decide from where you want to start recording - a recording begins at
    the point where the demo is. Use the timeline at the bottom of the
    window to go there.
-6. Start Recording - press the Start Recording button or use your Record
+5. Start Recording - press the Start Recording button or use your Record
    keybind. The window automatically closes. Press the button or keybind
    again to stop.
-7. Where to find your recordings - in UnrealTournament\MovieMakerRecordings,
+6. Where to find your recordings - in UnrealTournament\MovieMakerRecordings,
    unless you specified a different path. Each recording gets a folder of
    its own.
 
 Good to know:
 - Hover over any setting to read what it does in the help bar at the
   bottom of the window.
-- Settings are saved in System\UTMovieMaker.ini; the renderer's and the
-  audio driver's in System\UnrealTournament.ini.
+- UTMovieMaker's settings are saved in System\UTMovieMaker.ini, and the
+  renderer's and audio driver's settings in System\UnrealTournament.ini.
 - While a demo plays, the bottom of the window shows its timeline. Click
   or drag to seek, and use Pause. If your camera path tool shares its
   path, the path appears as an orange line, with Play Camera and Seek
@@ -78,7 +80,8 @@ Good to know:
 The tabs
 --------
   Movie Maker     The recorder: frame rate, output format, resolution,
-                  motion blur, demo smoothing and render passes.
+                  motion blur, demo smoothing, render passes and the
+                  on-screen recording text.
   Render Settings Change how the game looks and sounds, on screen and in
                   every recording.
     Video Settings  Antialiasing, gamma, lighting, colour grading, bloom
@@ -90,6 +93,8 @@ The tabs
                   on a transparent background (Alpha cutout).
     Depth Map     How far away everything is, for fog, depth of field or
                   cutting out by distance. Can also be viewed on screen.
+    Clean Plate   Shows the world as a clean plate (empty map without
+                  actors).
   Effects         These change the picture itself.
     X-Ray         Shows players and anything else you choose through
                   walls, as they are, in a colour, or as a ghost outline.
@@ -123,10 +128,12 @@ Movie Maker
   Stop recording (Demos)  When the demo ends, when the BersCam camera path
                   ends, after a set length (Length, in seconds), or only
                   when you stop it. Hold adds extra seconds at the end.
-  Unpause when recording starts (Demos)  A paused demo plays as soon as
-                  recording starts (on). Off: recording starts while the
-                  demo stays paused, and records the paused moment until
-                  you unpause it (a free camera can move around it).
+  Unpause when recording starts  A paused demo, or a paused
+                  single-player game, plays as soon as recording starts
+                  (on). Off: recording starts while it stays paused; a
+                  demo records the paused moment until you unpause it (a
+                  free camera can move around it). Online games are never
+                  unpaused.
 
  Output
   Output Format   Video or images. Lossless and near lossless formats
@@ -142,9 +149,22 @@ Movie Maker
   Resolution      The game's resolution, or (Demos only) any size and
                   aspect ratio you choose, for example 4K on a 1440p
                   screen. Type the width and height in the boxes beside it.
+  HUD Lock        Lock the scaling of all HUD elements when using higher
+                  custom resolutions than your game resolution. On by
+                  default. Beside it, how it is scaled:
+                    Smooth   text with smooth, sharp edges; smooth
+                             textures smooth; a crosshair with Smooth
+                             crosshair off stays sharp
+                    Crisp    sharp edges, every pixel the same size
+                    Nearest neighbour  sharp everywhere; unless the
+                             custom resolution is 2x or 3x your screen,
+                             some pixels come out wider than others
   Record sound    Saves the game's sound with your footage, inside the
                   video or as a separate .wav file. It stays in sync even
                   when recording is slower than real time. Needs MMOpenAL.
+  Demo music timing  Controls which section to play when filming demos:
+                  Off, Demo clock (the default), Match time or Start over.
+                  Needs Record sound.
   Hear sound while recording demo takes
                   Plays the sound on your speakers as you record. It may
                   stutter, since recording isn't real time, but the saved
@@ -157,31 +177,8 @@ Movie Maker
   Output Folder   Where recordings are saved. Default:
                   UnrealTournament\MovieMakerRecordings
                   (..\MovieMakerRecordings from the System folder), or a
-                  full path.
-
- On-screen recording text
-  Enable on-screen recording text  Recording status displayed while
-                  recording: "Recording", and when it ends "Recording
-                  saved" with the folder, or "Recording stopped" and what
-                  happened. Never in the recording. On by default.
-  Text size       0.5 to 2 (0.75).
-  Text from top (%)  Moves the text up or down (5).
-
- Demo Smoothing
- Demos store movement in small steps, so the first person view can look
- jerky. Smoothing fixes this for the player who recorded the demo.
- BersCam can overwrite this setting.
-  Frames behind   How far behind the newest data the view is shown (1 to
-                  4, default 3). More = smoother, less = closer to the
-                  original.
-  Movement        Smooths movement between demo steps, and keeps the
-                  player on lifts.
-  Smooth steps    Removes the jerkiness when walking on stairs. Needs
-                  Movement.
-  Steady eye height  Keeps the camera height still when he fires, dodges
-                  or lands. Needs Movement.
-  Rotation        Smooths aim and body turning.
-  Remove view roll  Keeps the view level when he fires or gets hit.
+                  full path. Open beside it opens the folder in File
+                  Manager/Explorer.
 
  Motion Blur (Demos only)
  Blurs movement the way a film camera does. Each frame is rendered several
@@ -204,6 +201,22 @@ Movie Maker
   Gamma           Used when Frame blending is set to Gamma (6). Higher =
                   brighter things dominate the blur more.
 
+ Demo Smoothing
+ Demos store movement in small steps, so the first person view can look
+ jerky. Smoothing fixes this for the player who recorded the demo.
+ BersCam can overwrite this setting.
+  Frames behind   How far behind the newest data the view is shown (1 to
+                  4, default 3). More = smoother, less = closer to the
+                  original.
+  Movement        Smooths movement between demo steps, and keeps the
+                  player on lifts.
+  Smooth steps    Removes the jerkiness when walking on stairs. Needs
+                  Movement.
+  Steady eye height  Keeps the camera height still when he fires, dodges
+                  or lands. Needs Movement.
+  Rotation        Smooths aim and body turning.
+  Remove view roll  Keeps the view level when he fires or gets hit.
+
  Render passes (Demos only)
   Main Pass       The normal game picture. Each ticked pass is saved
                   separately and adds recording time.
@@ -212,12 +225,22 @@ Movie Maker
                   real picture on a transparent background instead; needs
                   a format with alpha (PNG, MagicYUV, UT Video, FFV1,
                   ProRes).
+  Clean Plate     The picture without the action, using the Clean Plate
+                  tab settings.
   X-Ray, Echoes, Wireframe  The picture with that effect, using its tab's
                   settings.
   Depth Map       A depth map saved with every frame, using the Depth Map
                   tab settings. Its file format is beside it: 16-bit PNG,
                   32-bit EXR (the distance itself, in units), or the
                   output format.
+
+ On-screen recording text
+  Enable on-screen recording text  Recording status displayed while
+                  recording: "Recording", and when it ends "Recording
+                  saved" with the folder, or "Recording stopped" and what
+                  happened. Never in the recording. On by default.
+  Text size       0.5 to 2 (0.75).
+  Text from top (%)  Moves the text up or down (5).
 
 Live recording: with no demo playing, Start Recording (or the Record
 keybind) records the game as you play it into a video file with its sound.
@@ -252,6 +275,8 @@ renderer.
   Brighter Pawns  Makes players, bots and monsters (and what they carry)
                   brighter, 1 to 3. The rest of the level stays as the
                   mapper lit it.
+  Lightmap atlas  Packs the level's lightmaps (its baked lighting) into a
+                  few large textures, which can improve performance (on).
   Detail textures Adds fine texture detail to surfaces seen up close (on).
   Volumetric lighting  Shows light beams and haze in the air, in levels
                   that have them (on).
@@ -399,6 +424,35 @@ To save a depth map with every frame, tick Depth Map under Render passes
 on the Movie Maker tab.
 
 
+Matte: Clean Plate (Demos only)
+-------------------------------
+Shows the world as a clean plate (empty map without actors). In a take,
+tick Clean Plate under Render passes on the Movie Maker tab: it is drawn
+at the same moment as the Main pass, so it lines up with it frame for
+frame.
+
+  Enable          Shows the clean plate on screen while a demo plays.
+  The recorder    The player who recorded the demo.
+  Other players   Other players, bots and monsters, with their guns and
+                  what they carry (flags, power-up shells).
+  Dead bodies     Dead players and the pieces they break into.
+  First-person gun  The gun in front of the camera when watching through
+                  a player's eyes.
+  Projectiles     Rockets, shock balls, flak, grenades and other shots.
+  Effects         Smoke, sparks, flashes, explosions and other effects.
+  Shadows and decals  Player shadows, scorch marks, blood and other
+                  decals.
+  Pickups         Weapons, ammo, health and items lying about.
+  Everything else Every other actor that is drawn: decorations, flags at
+                  their bases, mod actors.
+  Classes         Removes or keeps specific classes, including classes
+                  made from them. Type a class as Package.Name (e.g.
+                  Botpack.CTFFlag), or Capture the one you are spectating.
+                  A row decides before the lists above.
+Each list: Remove (the default) or Keep. The map, its movers and the
+lights' coronas always stay, and the HUD is left out.
+
+
 Effects: X-Ray (Demos only)
 ---------------------------
   Enable          Draws the players and things listed below through walls.
@@ -482,39 +536,49 @@ installing packages. UTMovieMaker silences this while a demo plays, so
 your recording isn't interrupted. Seeking back is safe.
 
 
-Batch mode (for power users)
-----------------------------
-Records a list of demos with no one at the game - from a script, or on a
-machine with no GPU (with a software OpenGL such as Mesa). There is nothing
-for it in the window; you set it up in a file and read the results in the
-log. Everything else - format, frame rate, passes, effects - comes from your
-saved UTMovieMaker settings, so set those up in the window first.
+Batch mode
+----------
+Records a list of demos one after another, unattended: from a script, or
+on a machine with no graphics card (using a software OpenGL such as Mesa).
+Batch mode is set up in a file instead of the UTMovieMaker window, and its
+results are written to the log. Everything else - format, frame rate,
+passes, effects - comes from your saved UTMovieMaker settings, so set those
+up in the window first.
 
 1. Make System\UTMovieMakerBatch.ini:
 
      [UTMovieMaker.MM_Batch]
      bRun=True
      bQuitWhenDone=True
-     Job[0]=Demo=final_round
-     Job[1]=Demo=final_round;Start=95;Length=12;Name=clip_L_H-O-S
-     Job[2]=Demo=other;Cmd=set MMOpenGL.MMOpenGLRenderDevice BloomOn 1
+     Demo[0]=final_round
+     Demo[1]=C:\Demos\final round
+     Start[1]=95
+     Length[1]=12
+     Title[1]=clip_L_H-O-S
+     Demo[2]=other
+     Commands[2]=set MMOpenGL.MMOpenGLRenderDevice BloomOn 1
 
-   A job is key=value pairs split by ";":
-     Demo     the demo, as demoplay takes it (required)
-     Start    demo seconds to skip first (played fast)
-     Length   seconds of film; leave out to record to the end of the demo
-     Name     the take's name, Output Name codes included
-     Cmd      console commands run before the take, split by |
-   Up to 64 jobs (Job[0] to Job[63]), run in order.
+   Each job is the lines with its number: Demo[0] and the others with [0]
+   are the first job, [1] the second, and so on up to [63], run in order.
+   Only Demo is needed:
+     Demo      the demo: its name, or its full path
+     Start     seconds into the demo where the recording begins (0 = its
+               very first frame, the default)
+     Length    seconds to record; leave out to record to the end of the
+               demo
+     Title     the recording's name, Output Name codes included; leave out
+               to use your Output Name
+     Commands  console commands run before the recording, split by |
 
 2. Start UT as usual. The jobs begin once the game is up; with
    bQuitWhenDone=True UT quits after the last one.
 
 3. Read the results in System\UnrealTournament.log (or the log you started
    UT with): one line per step, each starting with "UTMovieMaker batch:" -
-   recording, done (the take's name and folder), or FAILED and why (a demo
-   that did not start, a take that did not start, a take that stopped
-   making frames - what it made is kept). The last line counts them.
+   recording, done (the recording's name and folder), or FAILED and why (a
+   demo that did not start, a recording that did not start, a recording
+   that stopped making frames - what it made is kept). The last line counts
+   them.
 
 bRun goes back to False as soon as the jobs start, so the next time UT
 starts it is an ordinary start; set it to True again for the next batch.

@@ -1,113 +1,123 @@
-MMOpenAL v023 - the game's sound for takes, on the take's clock
-=========================================================================
+MMOpenAL
+========
 
-A copy of OldUnreal's OpenAL audio driver (ALAudio, from the UT 469f SDK)
-that plays exactly as ALAudio does - except while a take records.
-For Unreal Tournament with patch 469f or newer, 64-bit (Windows x64 or
-Linux x64).
+MMOpenAL is the audio driver of UTMovieMaker. It is built from OldUnreal's
+OpenAL driver (ALAudio) and extends it: better headphone sound, true stereo
+music, more control over volumes and ambience, and above all recording the
+game's sound perfectly in sync with the footage, however slowly the game
+runs while filming.
 
-Why: a take does not run in real time. A frame can take a second to draw
-and save, or a millisecond, so sound played to the speakers meanwhile loops,
-stutters or drifts. While a take records, this driver plays nothing: the
-game's sound is mixed by OpenAL Soft into a "loopback" device (one with no
-output, that mixes exactly as much as it is asked for), and that goes into
-a WAV file - and, with MMOpenGL and a video Output Format,
-into the take's video file. UTMovieMaker's recorder tells it how far the
-movie has got before every step, so the sound is exactly as long as the
-video and in step with it frame for frame, however fast or slow the take
-runs. Everything else is the game's sound as ever: 3D placement, distance,
-Doppler, reverb, ambient sounds, music, your volume settings.
+It works on its own as well. You can use it as your everyday audio driver
+in any game, online too.
+
+
+Requirements
+------------
+Unreal Tournament with OldUnreal's patch 469f or newer, 64-bit version
+(Windows x64 or Linux x64). It uses the OpenAL Soft, libxmp, libsndfile and
+mpg123 libraries that come with the patch.
+
 
 Install
 -------
 1. Extract all files in your UnrealTournament/System folder (MMOpenAL.dll
-   on Windows, MMOpenAL.so on Linux, and MMOpenAL.int). Nothing else: the
-   HRTF data set is inside it.
-2. In the game: Options, Preferences, Audio, Audio Device: "MMOpenAL".
-   Or in UnrealTournament.ini (on Linux ~/.utpg/System/), [Engine.Engine]:
-     AudioDevice=MMOpenAL.MMOpenALSubsystem
-3. Restart the game. The first time, it takes over ALAudio's settings
-   (volumes, device, reverb...).
-It uses the OpenAL Soft, libxmp, libsndfile and mpg123 libraries that come
-with UT 469f (OpenAL Soft: its loopback device is what makes this work).
-Going back: AudioDevice=ALAudio.ALAudioSubsystem.
+   on Windows or MMOpenAL.so on Linux, and MMOpenAL.int).
+2. Start the game. In Preferences > Audio, select MMOpenAL as the audio
+   device, then restart the game.
+The first time it starts, it takes over your ALAudio settings (volumes,
+device, reverb). To go back, select ALAudio again.
 
-Every command and setting it adds is listed in REVIEW.txt (in the source).
 
-While a take records its sound nothing is heard; sounds playing when it
-starts are cut, and the music goes on from where it was.
+Recording sound
+---------------
+Filming a demo does not run in real time: a frame can take a second to
+draw and save, or a millisecond. Sound played to the speakers during that
+time loops, stutters or drifts. While UTMovieMaker records, MMOpenAL mixes
+the game's sound frame by frame on the recording's own clock instead, so
+the sound is exactly as long as the footage and in step with it frame for
+frame. It goes into the video file, or into a .wav file next to the
+images.
 
-Stereo
-------
-By default the sound is mixed with HRTF: each sound filtered the way your
-ears hear it from where it is - left and right, in front or behind, above
-or below. Made for headphones. A sound beside you is mostly in the near
-ear but heard in the other one too (about 11.5 dB down), instead of in
-one ear only.
+Everything you hear in the game is in the recording: 3D placement,
+distance, Doppler, reverb, ambient sounds, music and your volume settings.
+A recording always mixes with 256 sound channels, so no sound is cut off.
 
-The HRTF used is "MovieMaker HRTF", carried inside MMOpenAL (OpenAL Soft
-reads HRTF data only from files, so MMOpenAL writes it to a folder of its
-own in the system's temporary folder - %TEMP%\MMOpenAL on Windows,
-/tmp/MMOpenAL-<user> on Linux - and again only if what is there differs):
-OpenAL Soft's own, built in, with an even tone. Averaged round the listener
-the built-in one is about 8 dB short at 60-125 Hz and 4 dB at 125-250 Hz,
-and dips around 8-10 kHz - thin and dull next to plain stereo. This one has
-the same direction cues, every direction corrected alike, and averaged
-round the listener it is flat to within 0.5 dB from 60 Hz to 18 kHz. The far
-ear also hears a little more than in the built-in set (the level
-difference between the ears made a little smaller, the timing difference
-as it was): 8.4 dB down at 30 degrees to the side and 11.5 dB beside you.
+While a demo records, nothing is heard unless "Hear sound while recording
+demo takes" is on (Movie Maker tab). Demo music timing (Movie Maker tab)
+decides which part of the song plays, so every take of the same moment
+gets the same music.
 
-Play and takes use the same mix, so a take sounds as the game did. In
-System\UnrealTournament.ini, [MMOpenAL.MMOpenALSubsystem]:
-  StereoMode=HRTF       head-related filters, for headphones (default)
-  StereoMode=UHJ        stereo with each side a little in the other ear
-                        (about -15 dB beside you); speakers or headphones
-  StereoMode=Panpot     plain panning: beside you is in one ear only
-                        (stock ALAudio's usual)
-  StereoMode=Automatic  OpenAL Soft decides (HRTF only for headphones it
-                        recognises), as stock ALAudio
-  HRTFSet=MovieMaker HRTF Strong
-                        the HRTF data set by name; empty, or a name not
-                        found, uses OpenAL Soft's built-in one. MMOpenAL
-                        carries two (UTMovieMaker's Audio tab picks one):
-                          MovieMaker HRTF          Direction Normal
-                          MovieMaker HRTF Strong   Direction Strong
-                        Strong: the far ear about 10.5 dB down at 30
-                        degrees and 14 beside you (Normal: 8.4 and 11.5).
-                        Both the same tone round the listener, within
-                        0.6 dB, 60 Hz-18 kHz.
-                        tools/make_hrtf.py makes them (--all).
-  MusicDirect=True      the music's left and right straight to the mix's
-                        own (not as two speakers through the HRTF)
-  MusicStereoMix=70     how far apart the music's instruments are, 0-100
-  EqualizeSounds=False  loud sounds turned down and quiet ones up, each
-                        by its own loudness, so quiet sounds still come
-                        through in a fight
-  MapAmbience=100       the level's own ambient sounds, percent of their
-                        volume, 0-100 (not movers, pawns or what they
-                        carry); last for a channel, never lifted
-  bSoundAttenuate=False sounds out of sight a little quieter and duller,
-                        and duller underwater (the stock setting; on in
-                        stock ALAudio)
-HRTF and UHJ make the output stereo, also on a surround (5.1, 7.1) device:
-use Automatic there. UseHRTF (the stock setting) is not used.
 
-Commands (UTMovieMaker sends them; they can be typed too):
-  MOVIEAUDIO                         says the driver is here
-  MOVIEAUDIO APPLY                   the sound started again with the
-                                     settings as they are (not in a take)
+What it adds
+------------
+All of these are on UTMovieMaker's Audio Settings tab (Render Settings),
+and work in any game, online too.
+
+ Headphone sound (HRTF)
+ Each sound is filtered the way your ears hear it from where it is: left
+ or right, in front or behind, above or below. MMOpenAL carries its own
+ HRTF sets, with an even tone from deep bass to the highest treble, so
+ sounds are not thin and dull as with OpenAL Soft's built-in one.
+  Mix for         Headphones (the default) = 3D sound that follows where
+                  each sound is. Speakers = plain stereo panning.
+  Directional sound  How much a sound to one side is quieter in the other
+                  ear: Normal or Strong (the default).
+
+ Sounds
+  Equalize sounds Evens out loud and quiet sounds, so quiet sounds still
+                  come through in a fight. Overall loudness stays the
+                  same. Voices, the announcer and menus are left alone.
+  Map ambience    The volume of the level's own ambient sounds, separate
+                  from the rest of the game's sounds.
+
+ Music
+  True stereo music  Plays the music's own stereo straight to your ears,
+                  for clearer and richer sound, instead of through two
+                  virtual speakers in the 3D mix.
+
+The other settings on the tab (volumes, Doppler, muffling, sound channels,
+speaker angle, stereo width, pan separation, smoothing and reverb) are
+ALAudio's own, in one place.
+
+
+Settings
+--------
+MMOpenAL's settings are in System\UnrealTournament.ini (on Linux
+~/.utpg/System/UnrealTournament.ini), under [MMOpenAL.MMOpenALSubsystem].
+Its own:
+  StereoMode      HRTF (headphones, the default), UHJ (stereo with each
+                  side a little in the other ear, for speakers or
+                  headphones), Panpot (plain panning) or Automatic (OpenAL
+                  Soft decides, as ALAudio). For a surround (5.1, 7.1)
+                  device, use Automatic.
+  HRTFSet         MovieMaker HRTF Strong (the default) or MovieMaker HRTF
+                  (Normal).
+  EqualizeSounds  True or False (False).
+  MapAmbience     0 to 100 (100).
+  MusicDirect     True or False (True).
+
+
+Console commands
+----------------
+UTMovieMaker sends these itself. They can be typed too:
+  MOVIEAUDIO          says whether the driver is here and recording
+  MOVIEAUDIO APPLY    restarts the sound with the current settings
   MOVIEAUDIO BEGIN FILE=<path.wav> [RATE=44100|48000|96000] [LIVE]
-  MOVIEAUDIO TO <seconds>   or   TO FRAME=<n> SUB=<part> FPS=<rate>
-  MOVIEAUDIO END
-The WAV is 32-bit float stereo. LIVE: the mix heard on the speakers too.
+                      starts recording the sound (LIVE: also heard)
+  MOVIEAUDIO END      finishes the recording
+The .wav file is 32-bit float stereo. Recording does not work in an online
+game.
 
-Source: Source\MMOpenAL in the UTMovieMaker download (ALAudio's, from the
-469f SDK, with UTMovieMaker's parts marked "MMOpenAL"; the new files are
-Src\MM_AudioCapture.cpp and Src\MM_HrtfData.cpp, the HRTF data set).
-Windows: built 64-bit with clang-cl 20 and lld-link against the 469f SDK
-(build/build_windows_x64.sh). Linux: GCC 12 on Ubuntu 22.04, as the game,
-against its Core.so, Engine.so and sound libraries (build/build_linux_x64.sh).
-OpenAL Soft, libxmp, libsndfile headers from their sources, Ogg/Vorbis
-linked in.
-ALAudio is OldUnreal's, under the terms of the UT 469 SDK.
+
+Source and credits
+------------------
+The source is in the UTMovieMaker source download, in MMOpenAL. It is
+OldUnreal's ALAudio from the 469f SDK, with UTMovieMaker's parts marked
+"MMOpenAL"; the new files are Src\MM_AudioCapture.cpp and
+Src\MM_HrtfData.cpp (the HRTF sets, made by tools/make_hrtf.py from OpenAL
+Soft's built-in set). REVIEW.txt lists every command and setting it adds.
+Windows: built with clang-cl 20 and lld-link against the 469f SDK
+(build/build_windows_x64.sh). Linux: built with GCC 12 on Ubuntu 22.04
+against the game's own libraries (build/build_linux_x64.sh).
+ALAudio is OldUnreal's, under the terms of the UT 469 SDK. OpenAL Soft is
+by Chris Robinson and contributors.

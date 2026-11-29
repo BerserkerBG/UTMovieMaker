@@ -207,14 +207,10 @@ void FGL::FTexturePool::Flush()
 	guard(FTexturePool::Flush);
 
 	// Unbind all Textures in all contexts
-	for ( INT i=0; i<FOpenGLBase::Instances.Num(); i++)
+	for ( FOpenGLBase::TContextIterator iGL; iGL; ++iGL)
 	{
-		FOpenGLBase* GL = FOpenGLBase::Instances(i);
-		if ( GL )
-		{
-			GL->TextureUnits.UnbindAll();
-			GL->TextureUnits.Reset(); // Ugly
-		}
+		iGL->TextureUnits.UnbindAll();
+		iGL->TextureUnits.Reset(); // Ugly
 	}
 
 	TArray<GLuint> TextureNames;

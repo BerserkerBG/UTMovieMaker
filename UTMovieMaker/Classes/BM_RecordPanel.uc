@@ -36,14 +36,16 @@ var string LiveSent;            // the live options last given to the renderer
 var float NoteScale, NoteTop;   // the renderer's NoteScale and NoteTop (read with LIBS)
 var bool bNoteOn;               // and its NoteOn
 var UWindowCheckbox CbNote;
-var UWindowSmallButton BStart, BDefaults;
-var UWindowCheckbox CbBlur, CbFill, CbHear, CbSmall, CbUnpause;
+var UWindowSmallButton BStart, BDefaults, BOpen;
+var string OpenSaid;            // what Open found, shown in place of the next take's folder for a while
+var int OpenSaidFrames;
+var UWindowCheckbox CbBlur, CbFill, CbHear, CbSmall, CbUnpause, CbHudLock;
 var UWindowCheckbox CbSmooth, CbMove, CbRot, CbSteps, CbSteady, CbNoRoll;
 var UWindowLabelControl SmoothInfo;
 // Passes (BM_PassSettings): a row for each effect - its box
 // and the name its files get - and the Depth map row; then the combined rows,
 // each with an On/Off list for each effect.
-var UWindowCheckbox FxBox[6], CbCutout;
+var UWindowCheckbox FxBox[7], CbCutout;
 var UWindowLabelControl CutoutNote;   // beside Alpha cutout, when the format picked keeps no alpha (its help names those that do)
 var BM_LockCombo DepthFile;
 var UWindowLabelControl PassInfo;
@@ -96,7 +98,7 @@ function Created()
 	SetWhole(11, 1);
 	SetBoxWidth(11, 44);
 	CbUnpause = AddCheck("Unpause when recording starts",
-		"(Demos) A paused demo plays as soon as recording starts. Off: recording starts while the demo stays paused.");
+		"A paused demo, or a paused single-player game, plays as soon as recording starts. Off: recording starts while it stays paused.");
 
 	AddHead("Output");
 	AddPick(1, "Output Format", "MPEG-4 video (.mp4)"
@@ -124,8 +126,18 @@ function Created()
 	Ratio.SetFont(F_Normal);
 	Ratio.SetHelpText("Resolution ratio: width to height.");
 	Ratio.bAcceptsFocus = False;
+	// HUD Lock, with its scaling beside it, in the lists' column
+	CbHudLock = AddCheck("HUD Lock",
+		"Lock the scaling of all HUD elements when using higher custom resolutions than your game resolution.");
+	SameLine();
+	AddPick(12, "", "Smooth|Crisp|Nearest neighbour",
+		"Lock the scaling of all HUD elements when using higher custom resolutions than your game resolution.");
+	PickW[NumPicks - 1] = 120;
 	AddPick(11, "Record sound", "Off|Inside video|Separate .wav file",
 		"Record game sounds along with your video/image output. Needs MMOpenAL.");
+	PickW[NumPicks - 1] = 120;
+	AddPick(13, "Demo music timing", "Off|Demo clock|Match time|Start over",
+		"Controls which section to play when filming demos.");
 	PickW[NumPicks - 1] = 120;
 	CbHear = AddCheck("Hear sound while recording demo takes",
 		"Hear limited sound feedback while filming demos. Live preview might sound strange, but output will be perfect.");
@@ -161,6 +173,12 @@ function Created()
 	PathBox.SetHelpText("Specify the output path location for saving recordings.");
 	PathBox.bAcceptsFocus = False;   // until its box is clicked (see BM_EditBox)
 	PathLabel.SetHelpText(PathBox.HelpText);
+	// Open: the folder in Explorer (the renderer opens it: MOVIECAPTURE OPEN)
+	BOpen = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 274, NextY, 50, 16));
+	BOpen.SetText("Open");
+	BOpen.SetFont(F_Normal);
+	BOpen.SetHelpText("Opens the output folder in File Manager/Explorer");
+	BOpen.bAcceptsFocus = False;
 	NextY += 20;
 	Next = UWindowLabelControl(CreateControl(class'UWindowLabelControl', 8, NextY, 200, 14));
 	Next.SetFont(F_Normal);
@@ -171,15 +189,25 @@ function Created()
 	NextIn.bAcceptsFocus = False;
 	NextY += 16;
 
-	// MMOpenGL's notes (MOVIENOTE): its NoteOn, NoteScale and NoteTop
-	AddHead("On-screen recording text");
-	CbNote = AddCheck("Enable on-screen recording text",
-		"Recording status displayed while recording. This status text will not be captured in the final output.");
-	AddRow(13, "Text size", 0.5, 2.0, 0.5, 2.0,
-		"Control the text size of the recording status display.");
-	AddRow(14, "Text from top (%)", 0.0, 90.0, 0.0, 90.0,
-		"Offset the text display location vertically (up/down).");
-	SetWhole(14, 1);
+	AddHead("Motion Blur (Demos only)");
+	CbBlur = AddCheck("Motion blur",
+		"Enable motion blur when filming demos.");
+	CbFill = AddCheck("Motion-vector fill",
+		"Fills the gaps between Pictures by smearing each one along its motion. You can use fewer Pictures for smoother motion.");
+	AddRow(5, "Pictures a frame", 2.0, 64.0, 2.0, 64.0,
+		"Number of pictures blended into each frame. More = smoother blur, but slower recording.");
+	RowById(5).Quantum = 1.0;
+	SetWhole(5, 1);
+	AddRow(6, "Shutter (degrees)", 1.0, 360.0, 1.0, 360.0,
+		"Controls the length of the motion blur. Higher = longer blur. Lower = shorter blur.");
+	RowById(6).Quantum = 1.0;
+	SetWhole(6, 1);
+	AddPick(5, "Shutter shape", "Soft ends|Bell|Even|Fading trail|Wide gaussian",
+		"Controls the shape of the motion blur trail.");
+	AddPick(8, "Frame blending", "Picture|Light|Gamma",
+		"Controls how frames are blended into the motion blur.");
+	AddRow(12, "Gamma", 1.0, 10.0, 1.0, 10.0,
+		"Gamma used when Frame blending is set to Gamma. Higher = brighter pixels dominate the blur.");
 
 	AddHead("Demo Smoothing");
 	CbSmooth = AddCheck("Smooth the recorder",
@@ -205,30 +233,43 @@ function Created()
 	SmoothInfo.bAcceptsFocus = False;
 	NextY += 16;
 
-	AddHead("Motion Blur (Demos only)");
-	CbBlur = AddCheck("Motion blur",
-		"Enable motion blur when filming demos.");
-	CbFill = AddCheck("Motion-vector fill",
-		"Fills the gaps between Pictures by smearing each one along its motion. You can use fewer Pictures for smoother motion.");
-	AddRow(5, "Pictures a frame", 2.0, 64.0, 2.0, 64.0,
-		"Number of pictures blended into each frame. More = smoother blur, but slower recording.");
-	RowById(5).Quantum = 1.0;
-	SetWhole(5, 1);
-	AddRow(6, "Shutter (degrees)", 1.0, 360.0, 1.0, 360.0,
-		"Controls the length of the motion blur. Higher = longer blur. Lower = shorter blur.");
-	RowById(6).Quantum = 1.0;
-	SetWhole(6, 1);
-	AddPick(5, "Shutter shape", "Soft ends|Bell|Even|Fading trail|Wide gaussian",
-		"Controls the shape of the motion blur trail.");
-	AddPick(8, "Frame blending", "Picture|Light|Gamma",
-		"Controls how frames are blended into the motion blur.");
-	AddRow(12, "Gamma", 1.0, 10.0, 1.0, 10.0,
-		"Gamma used when Frame blending is set to Gamma. Higher = brighter pixels dominate the blur.");
 	AddPasses();
+
+	// MMOpenGL's notes (MOVIENOTE): its NoteOn, NoteScale and NoteTop
+	AddHead("On-screen recording text");
+	CbNote = AddCheck("Enable on-screen recording text",
+		"Recording status displayed while recording. This status text will not be captured in the final output.");
+	AddRow(13, "Text size", 0.5, 2.0, 0.5, 2.0,
+		"Control the text size of the recording status display.");
+	AddRow(14, "Text from top (%)", 0.0, 90.0, 0.0, 90.0,
+		"Offset the text display location vertically (up/down).");
+	SetWhole(14, 1);
+	NextY += 4;
 
 	BDefaults = AddButton("Reset to Defaults",
 		"Reset to default settings on the current tab.");
 	Built();
+}
+
+// The Output Folder in Explorer: the renderer opens it (and makes it first
+// if it is not there), as its takes would find it.
+function OpenFolder()
+{
+	local string P, S;
+
+	if (GetPlayerOwner() == None || BOpen.bDisabled)
+		return;
+	P = class'MM_Core'.default.CapturePath;
+	if (P == "")
+		P = "..\\MovieMakerRecordings";
+	S = GetPlayerOwner().ConsoleCommand("MOVIECAPTURE OPEN PATH=\"" $ P $ "\"");
+	if (InStr(S, "MMOpenGL: no folder") == 0)
+	{
+		OpenSaid = "No output folder yet: your first recording makes it.";
+		OpenSaidFrames = 300;
+	}
+	else if (InStr(S, "MMOpenGL: opened") != 0)
+		Log("UTMOVIEMAKER: open folder:" @ S);
 }
 
 // A box for a whole number, on the line at Y (placed in BeforePaint), with
@@ -250,11 +291,11 @@ function BM_Edit NumBox(float Y, string Hint)
 }
 
 // The Passes section: a box for each pass (FxBox by BM_PassSettings' order,
-// the depth map 5), shown in the order PassOrder gives.
+// the depth map 6), shown in the order PassOrder gives.
 function AddPasses()
 {
 	local int k, r;
-	local string Words[6], Helps[6];
+	local string Words[7], Helps[7];
 
 	AddHead("Render passes (Demos only)");
 	Words[0] = "Main Pass";
@@ -262,14 +303,16 @@ function AddPasses()
 	Words[2] = "X-Ray";
 	Words[3] = "Echoes";
 	Words[4] = "Wireframe";
-	Words[5] = "Depth Map";
+	Words[5] = "Clean Plate";
+	Words[6] = "Depth Map";
 	Helps[0] = "The normal game picture. Each ticked pass is saved separately and adds recording time.";
 	Helps[1] = "Black and white matte of the players, using the Alpha Matte tab settings.";
 	Helps[2] = "The picture with X-Ray, using the X-Ray tab settings.";
 	Helps[3] = "The picture with Echo Repeater echoes, using the Echo Repeater tab settings.";
 	Helps[4] = "The world drawn as wireframe lines, using the Wireframe tab settings.";
-	Helps[5] = "A depth map saved with every frame, using the Depth Map tab settings.";
-	for (k = 0; k < 6; k++)
+	Helps[5] = "The picture without the action: players, guns, bodies, projectiles and effects removed, using the Clean Plate tab settings.";
+	Helps[6] = "A depth map saved with every frame, using the Depth Map tab settings.";
+	for (k = 0; k < 7; k++)
 	{
 		r = PassOrder(k);
 		FxBox[r] = UWindowCheckbox(CreateControl(class'BM_Check', 8, NextY, 112, 12));
@@ -293,7 +336,7 @@ function AddPasses()
 			CutoutNote.SetHelpText(CbCutout.HelpText);
 			CutoutNote.bAcceptsFocus = False;
 		}
-		if (r == 5)
+		if (r == 6)
 		{
 			// the depth map's file type, beside its row
 			DepthFile = BM_LockCombo(CreateControl(class'BM_LockCombo', 230, NextY - 2, 150, 1));
@@ -323,7 +366,8 @@ static function string PassWord(int N)
 	return "passes";
 }
 
-// The pass shown k-th: Main, Alpha Matte, Depth Map, X-Ray, Wireframe, Echoes.
+// The pass shown k-th: Main, Alpha Matte, Clean Plate, Depth Map, X-Ray,
+// Wireframe, Echoes.
 static function int PassOrder(int k)
 {
 	switch (k)
@@ -331,9 +375,10 @@ static function int PassOrder(int k)
 		case 0: return 0;
 		case 1: return 1;
 		case 2: return 5;
-		case 3: return 2;
-		case 4: return 4;
-		case 5: return 3;
+		case 3: return 6;
+		case 4: return 2;
+		case 5: return 4;
+		case 6: return 3;
 	}
 	return 0;
 }
@@ -349,7 +394,7 @@ function SyncPasses()
 
 	bOn = true;
 	Col = Ink;
-	for (r = 0; r < 5; r++)
+	for (r = 0; r < 6; r++)
 	{
 		bRow = class'BM_PassSettings'.default.FxOn[r] != 0;
 		SyncCheck(FxBox[r], bRow);
@@ -364,9 +409,9 @@ function SyncPasses()
 	if (class'BM_PassSettings'.default.FxOn[1] != 0 && !class'MM_Core'.static.AlphaFormat(class'MM_Core'.default.CaptureFormat))
 		CutoutNote.SetText("needs a format with alpha");
 	// the depth map, read with the first pass
-	SyncCheck(FxBox[5], class'BM_DepthSettings'.default.bSaveInTakes);
-	FxBox[5].SetTextColor(Col);
-	FxBox[5].bDisabled = !bOn;
+	SyncCheck(FxBox[6], class'BM_DepthSettings'.default.bSaveInTakes);
+	FxBox[6].SetTextColor(Col);
+	FxBox[6].bDisabled = !bOn;
 	DepthFile.SetLocked(!class'BM_DepthSettings'.default.bSaveInTakes, Ink, Grey);
 	if (!DepthFile.bListVisible && DepthFile.GetSelectedIndex() != Min(class'BM_DepthSettings'.default.FileType, 2))
 		DepthFile.SetSelectedIndex(Min(class'BM_DepthSettings'.default.FileType, 2));
@@ -462,6 +507,10 @@ function int GetPick(int Id)
 		return Min(class'MM_Core'.default.EndWhen, 3);
 	if (Id == 11)
 		return class'MM_Core'.static.SoundMode();
+	if (Id == 12)
+		return Min(class'MM_Core'.default.HudFilter, 2);
+	if (Id == 13)
+		return Min(class'MM_Core'.default.MusicTiming, 3);
 	return PickOfFormat(class'MM_Core'.default.CaptureFormat);
 }
 
@@ -514,6 +563,10 @@ function PutPick(int Id, int V)
 		class'MM_Core'.default.EndWhen = Clamp(V, 0, 3);
 	else if (Id == 11)
 		class'MM_Core'.default.RecordSound = Clamp(V, 0, 2);
+	else if (Id == 12)
+		class'MM_Core'.default.HudFilter = Clamp(V, 0, 2);
+	else if (Id == 13)
+		class'MM_Core'.default.MusicTiming = Clamp(V, 0, 3);
 	else
 		PickFormat(FormatOfPick(Clamp(V, 0, 15)));
 	AskWait = 0;
@@ -575,7 +628,13 @@ function BeforePaint(Canvas C, float X, float Y)
 	SmoothInfo.WinWidth = FW;
 	// The folder's full path is long: its end, which says the most, is shown.
 	C.Font = Root.Fonts[F_Normal];
-	NextIn.SetText(PathEnd(C, NextInText, FW));
+	if (OpenSaidFrames > 0)
+	{
+		OpenSaidFrames--;
+		NextIn.SetText(OpenSaid);
+	}
+	else
+		NextIn.SetText(PathEnd(C, NextInText, FW));
 	NameLabel.WinWidth = LabelX - 8;
 	NameBox.WinLeft = LabelX;
 	NameBox.WinWidth = FClamp(8 + FW - LabelX, 60.0, MaxPathW);
@@ -584,8 +643,9 @@ function BeforePaint(Canvas C, float X, float Y)
 	NameCodes.WinWidth = FMax(60.0, 8 + FW - LabelX);
 	PathLabel.WinWidth = LabelX - 8;
 	PathBox.WinLeft = LabelX;
-	PathBox.WinWidth = FClamp(8 + FW - LabelX, 60.0, MaxPathW);
+	PathBox.WinWidth = FClamp(8 + FW - LabelX - 54, 60.0, MaxPathW - 54);
 	PathBox.EditBoxWidth = PathBox.WinWidth;
+	BOpen.WinLeft = PathBox.WinLeft + PathBox.WinWidth + 4;
 	// Resolution: the size boxes after the list with Custom, then the shape
 	P = PickById(10);
 	X = P.WinLeft + P.WinWidth + 10;
@@ -603,7 +663,7 @@ function BeforePaint(Canvas C, float X, float Y)
 	Ratio.WinWidth = 140;
 	// the pass rows: each box as wide as its name, the row's own extra in
 	// the column
-	for (r = 0; r < 6; r++)
+	for (r = 0; r < 7; r++)
 	{
 		TextSize(C, FxBox[r].Text, TW, TH);
 		FxBox[r].WinLeft = 8;
@@ -701,6 +761,11 @@ function SyncMore()
 	LockPick(3, !bOurs);
 	LockPick(10, !bOurs);
 	LockPick(11, !bOurs);
+	LockPick(13, !bOurs || class'MM_Core'.static.SoundMode() == 0);
+	// HUD Lock: only with a custom resolution
+	SyncCheck(CbHudLock, class'MM_Core'.default.bHudLock);
+	LockCheck(CbHudLock, !bOurs || !class'MM_Core'.default.bCustomRes);
+	LockPick(12, !bOurs || !class'MM_Core'.default.bCustomRes || !class'MM_Core'.default.bHudLock);
 	LockRow(2, !bOurs || !class'MM_Core'.static.UsesQuality(class'MM_Core'.default.CaptureFormat));
 	SyncCheck(CbNote, bNoteOn);
 	LockCheck(CbNote, !bOurs);
@@ -711,6 +776,7 @@ function SyncMore()
 	PathLabel.SetTextColor(Pen(bOurs));
 	NameLabel.SetTextColor(Pen(bOurs));
 	NameCodes.SetTextColor(Pen(bOurs));
+	BOpen.bDisabled = !bOurs;
 	if (!PathBox.Typing() && PathBox.GetValue() != class'MM_Core'.default.CapturePath)
 		PathBox.PutText(class'MM_Core'.default.CapturePath);
 	if (!NameBox.Typing() && NameBox.GetValue() != class'MM_Core'.default.CapturePattern)
@@ -822,6 +888,11 @@ function Act(UWindowDialogControl C, byte E)
 		}
 		return;
 	}
+	if (E == DE_Click && C == BOpen)
+	{
+		OpenFolder();
+		return;
+	}
 	if (E == DE_Click && C == BDefaults)
 	{
 		class'MM_Core'.default.CaptureFrameRate = 60.0;
@@ -847,6 +918,9 @@ function Act(UWindowDialogControl C, byte E)
 		class'MM_Core'.default.EndHold = 0.0;
 		class'MM_Core'.default.EndLength = 10.0;
 		class'MM_Core'.default.bCustomRes = false;
+		class'MM_Core'.default.bHudLock = true;
+		class'MM_Core'.default.HudFilter = 0;
+		class'MM_Core'.default.MusicTiming = 1;
 		Save();
 		class'BM_RecSmooth'.static.ResetSmoothing();
 		class'BM_PassSettings'.static.ResetPasses();
@@ -905,6 +979,11 @@ function Act(UWindowDialogControl C, byte E)
 	else if (C == CbSmall)
 	{
 		class'MM_Core'.default.bCompressVideos = CbSmall.bChecked;
+		class'MM_Core'.static.StaticSaveConfig();
+	}
+	else if (C == CbHudLock)
+	{
+		class'MM_Core'.default.bHudLock = CbHudLock.bChecked;
 		class'MM_Core'.static.StaticSaveConfig();
 	}
 	else if (C == CbUnpause)
@@ -1021,13 +1100,13 @@ function bool ActPasses(UWindowDialogControl C)
 		class'BM_PassSettings'.static.StaticSaveConfig();
 		return true;
 	}
-	if (C == FxBox[5])
+	if (C == FxBox[6])
 	{
-		class'BM_DepthSettings'.default.bSaveInTakes = FxBox[5].bChecked;
+		class'BM_DepthSettings'.default.bSaveInTakes = FxBox[6].bChecked;
 		class'BM_DepthSettings'.static.StaticSaveConfig();
 		return true;
 	}
-	for (r = 0; r < 5; r++)
+	for (r = 0; r < 6; r++)
 		if (C == FxBox[r])
 		{
 			class'BM_PassSettings'.default.FxOn[r] = int(FxBox[r].bChecked);
@@ -1131,6 +1210,7 @@ function int PickDefault(int Id)
 	{
 		case 1: return PickOfFormat(14);
 		case 11: return 1;
+		case 13: return 1;
 		case 2: return 1;
 		case 4: return 1;
 	}

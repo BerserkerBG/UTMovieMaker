@@ -107,11 +107,18 @@ var bool   bFillTake;              // the fill is on for this take
 // Maker tab's Record sound has it: 0 off, 1 inside the video (with an images
 // format: as a .wav next to the frames), 2 a separate .wav file.
 var config byte   RecordSound;
+// Music timing (demo takes with sound): where the song is when a take
+// starts. 0 off (it goes on from where it was), 1 the demo clock (time since
+// the demo began), 2 match time (the game's own elapsed time, which only
+// counts up, overtime too), 3 from its start.
+var config byte   MusicTiming;
 var config bool   bHearTake;       // the take's sound on the speakers too, as it is made (MMOpenAL)
 var config bool   bUnpauseOnRecord; // a paused demo plays as the take begins; off: the take records it paused until it is unpaused
 var config bool   bCompressVideos; // the lossy video formats compressed harder (the renderer's COMPRESS=1)
 var config bool   bCustomRes;      // takes at a resolution of their own (ResW x ResH), not the game window's
 var config int    ResW, ResH;      // that resolution (0 until the Movie Maker tab first opens: then the game window's)
+var config bool   bHudLock;        // HUD Lock: at a custom resolution larger than the window, the HUD laid out at the window's size and scaled up
+var config byte   HudFilter;       // ... scaled 0 smooth, 1 crisp, 2 nearest neighbour
 // END CONDITIONS. A take stops by itself when EndWhen says - then after
 // EndHold more seconds of film (for 0 and 1): 0 when the demo ends (with BersCam's world
 // float the demo stays at its end with the world running, so the hold is
@@ -424,7 +431,8 @@ function StartRec()
 		// window shows it fitted in)
 		// (in a demo only: in a game the picture is the game's own)
 		if (InDemo() && default.bCustomRes && default.ResW > 0 && default.ResH > 0)
-			Spec.ConsoleCommand("MOVIERES" @ Clamp(default.ResW, 64, 16384) @ Clamp(default.ResH, 64, 16384));
+			Spec.ConsoleCommand("MOVIERES" @ Clamp(default.ResW, 64, 16384) @ Clamp(default.ResH, 64, 16384)
+				@ "HUDLOCK=" $ int(default.bHudLock) @ "HUDFILTER=" $ Min(default.HudFilter, 2));
 		CaptureSay = Spec.ConsoleCommand("MOVIECAPTURE BEGIN" @ TakeOptions());
 		bCapture = InStr(CaptureSay, "MMOpenGL: capture ") >= 0;
 		if (!bCapture)
@@ -541,7 +549,7 @@ function StartRec()
 	default.bRecordingNow = true;
 	if (bDetailedLog)
 	{
-		Log("UTMOVIEMAKER: start v097 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
+		Log("UTMOVIEMAKER: start v098 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
 		Log("MMCORE: dump total=" $ D.Driver.GetTotalTime() $ " start=" $ D.Driver.GetStartTime()
 			$ " playbackMode=" $ D.Driver.PlayBackMode $ " useShot=" $ bUseShot
 			$ " scaleTextures=" $ bScaleTextures $ " levelT=" $ Level.TimeSeconds
@@ -731,7 +739,8 @@ static function string TakeOptions()
 
 // A live recording's options (the renderer's MOVIELIVE, and MOVIEREC
 // outside a demo): the takes' folder, name, frame rate and quality; the
-// renderer picks the video format the machine encodes best.
+// renderer picks the video format the machine encodes best. UNPAUSE=1: a
+// paused single-player game plays as the recording starts (bUnpauseOnRecord).
 static function string LiveOptions()
 {
 	local string P;
@@ -742,6 +751,7 @@ static function string LiveOptions()
 	return "FORMAT=AUTO QUALITY=" $ Clamp(default.CaptureQuality, 1, 100)
 		@ "THREADS=AUTO" @ "FPS=" $ int(FClamp(default.CaptureFrameRate, 10.0, 240.0) + 0.5)
 		@ "COMPRESS=" $ int(default.bCompressVideos)
+		@ "UNPAUSE=" $ int(default.bUnpauseOnRecord)
 		@ "PATH=\"" $ P $ "\""
 		@ PatternOption();
 }
@@ -952,6 +962,40 @@ static function int SoundMode()
 	return Min(default.RecordSound, 2);
 }
 
+// MOVIEAUDIO BEGIN's MUSICAT (see MusicTiming): demo takes only.
+function string MusicAt()
+{
+	local float T;
+	local GameReplicationInfo G;
+
+	if (!InDemo() || Spec == None)
+		return "";
+	switch (Min(default.MusicTiming, 3))
+	{
+		case 1:
+			T = DemoTime();
+			break;
+		case 2:
+			T = -1.0;
+			foreach AllActors(class'GameReplicationInfo', G)
+			{
+				// whole seconds, counted on by the timer: and the part of
+				// the second since
+				T = G.ElapsedTime + FClamp((Level.TimeSeconds - G.SecondCount) / FMax(Level.TimeDilation, 0.01), 0.0, 1.0);
+				break;
+			}
+			break;
+		case 3:
+			T = 0.0;
+			break;
+		default:
+			return "";
+	}
+	if (T < 0.0)
+		return "";
+	return " MUSICAT=" $ int(T * 1000.0);
+}
+
 function SoundBegin()
 {
 	local PlayerPawn P;
@@ -996,6 +1040,7 @@ function SoundBegin()
 	// much as keeps pace)
 	if (default.bHearTake)
 		S = S @ "LIVE";
+	S = S $ MusicAt();
 	S = P.ConsoleCommand(S);
 	bSound = InStr(S, "MMOpenAL: recording") == 0;
 	if (InStr(S, "MMOpenAL: ") == 0)
@@ -2466,6 +2511,8 @@ static function bool HasAudio(PlayerPawn P)
 
 defaultproperties
 {
+	MusicTiming=1
+	bHudLock=True
 	CaptureFrameRate=60.000000
 	bUseShot=True
 	bDetailedLog=False

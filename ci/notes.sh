@@ -7,11 +7,9 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 V=$1; DIST=$2
 SRV=${GITHUB_SERVER_URL:-https://github.com}; R=${GITHUB_REPOSITORY:-}
 SHA=$(git -C "$REPO" rev-parse HEAD)
-gl=$(sed -n 's/^MMOpenGL \(v[0-9]\+\).*/\1/p;q' "$REPO/MMOpenGL/README.txt")
-al=$(sed -n 's/^MMOpenAL \(v[0-9]\+\).*/\1/p;q' "$REPO/MMOpenAL/README.txt")
 
 cat <<EOF
-UTMovieMaker $V, with MMOpenGL $gl and MMOpenAL $al.
+UTMovieMaker $V: the mod, its renderer (MMOpenGL) and its audio driver (MMOpenAL).
 
 For Unreal Tournament with OldUnreal's patch 469f or newer, 64-bit
 (Windows x64 or Linux x64). Built with the SDK and libraries of patch $UT_PATCH.
@@ -42,5 +40,5 @@ fi
 echo
 echo "SHA-256:"
 echo '```'
-cat "$DIST/SHA256SUMS.txt"
+(cd "$DIST" && sha256sum *.zip)
 echo '```'

@@ -1,17 +1,23 @@
 # UTMovieMaker
 
-Film high-quality footage from Unreal Tournament demos. UTMovieMaker renders
-every single frame, with no dropped frames, at the frame rate and
-resolution you choose, so the footage is perfectly smooth. The game may run
-slower than real time while it films.
+Film high-quality footage from Unreal Tournament demos. UTMovieMaker records
+every single frame, however long each one takes to render, at the frame
+rate and resolution you choose, so the footage is always perfectly smooth,
+even at settings your PC couldn't play in real time.
 
-- Frame-exact takes from demos: record the same moment twice and get the same
-  frames.
-- Video (MP4 and more) or picture sequences, with the game's sound recorded on
-  the take's own clock.
-- Motion blur, bloom, colour grading and custom skies; alpha matte and depth
-  passes for compositing; X-Ray, Wireframe and Echo Repeater effects; demo
-  smoothing for the player who recorded the demo.
+- Frame-exact recordings from demos: record the same moment twice and get
+  the same frames.
+- Video (MP4 and more) or image sequences, with the game's sound recorded in
+  sync with every frame.
+- Any resolution, such as 4K on a 1440p screen, with HUD Lock keeping the HUD
+  at your screen's scale.
+- Motion blur, bloom, colour grading and custom skies.
+- Render passes for compositing: alpha matte, depth map and clean plate,
+  saved alongside the main picture and lined up frame for frame.
+- X-Ray, Wireframe and Echo Repeater effects, and demo smoothing for the
+  player who recorded the demo.
+- Live recording of the game as you play, and batch mode for recording a
+  list of demos unattended.
 
 UTMovieMaker comes with its own renderer, **MMOpenGL**, and audio driver,
 **MMOpenAL**. It needs both to work.
@@ -34,7 +40,24 @@ UTMovieMaker comes with its own renderer, **MMOpenGL**, and audio driver,
 4. Open UTMovieMaker from the **Mod** menu.
 
 The full guide is in [UTMovieMaker_Readme.txt](UTMovieMaker_Readme.txt): every
-tab and setting.
+tab and setting. The renderer and the audio driver have their own:
+[MMOpenGL](MMOpenGL/README.txt) and [MMOpenAL](MMOpenAL/README.txt).
+
+## Batch mode and scripting
+
+Batch mode records a list of demos one after another with nobody at the
+PC: set up the jobs in `System/UTMovieMakerBatch.ini`, start UT, and read
+the results in the log. How to write the file is in the readme's
+[Batch mode](UTMovieMaker_Readme.txt) section.
+
+A job can run console commands before it records, for example to change a
+setting just for that recording:
+
+    Commands[0]=set MMOpenGL.MMOpenGLRenderDevice BloomOn 1
+
+Every console command and setting the renderer and the audio driver add is
+listed in [MMOpenGL/REVIEW.txt](MMOpenGL/REVIEW.txt) and
+[MMOpenAL/REVIEW.txt](MMOpenAL/REVIEW.txt).
 
 ## Building from source
 
@@ -82,9 +105,10 @@ The packages each script needs are listed at its top.
 
 ## Licence
 
-<!-- Choose a licence for your own code before publishing - see the notes. -->
 - UTMovieMaker's UnrealScript and the MMOpenGL/MMOpenAL source written for
-  this project: see [LICENSE](LICENSE).
+  this project: all rights reserved, by Berserker. You are welcome to
+  download, use and build UTMovieMaker; ask before reusing its code
+  elsewhere.
 - MMOpenGL is built from the OpenGL renderer in OldUnreal's 469 SDK (UTGLR,
   by Chris Dohnal, on Epic's OpenGL renderer), and MMOpenAL from its OpenAL
   audio driver (ALAudio). Epic's files are licensed for personal,
@@ -97,6 +121,9 @@ The packages each script needs are listed at its top.
 
 **UTMovieMaker:** Berserker - the mod, and the movie-making modifications in
 MMOpenGL and MMOpenAL.
+
+**Xclusive** - UdemoMR, a proof of concept that recorded demos frame by frame
+and ultimately became the inspiration for UTMovieMaker.
 
 **MMOpenGL** is built on OldUnreal's OpenGL renderer for UT 469:
 - Fernando "Higor" Velazquez (CacoFFF) - the 469 renderer: render paths,

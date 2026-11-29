@@ -387,18 +387,19 @@ function Paint(Canvas C, float X, float Y)
 function PaintGuide(Canvas C)
 {
 	Section(C, "Your first take");
-	NumCombo(C, "1.", "Renderer and sound", "In Preferences, select MMOpenGL as the renderer and MMOpenAL as the audio driver, then restart the game.");
-	NumCombo(C, "2.", "Play a demo", "Play a demo using the Demo Manager (udemo).");
-	NumCombo(C, "3.", "Open this window", "From the Mod menu, or with the Open UTMM key set on the Movie Maker tab.");
-	NumCombo(C, "4.", "Choose your settings", "On the Movie Maker tab, set the frame rate, output format and resolution. Turn on motion blur or any other effects you want.");
-	NumCombo(C, "5.", "Decide from where you want to start recording", "A recording begins at the point where the demo is. Use the timeline at the bottom of this window to go there.");
-	NumCombo(C, "6.", "Start Recording", "Press Start Recording button or use your Record keybind. The window automatically closes. Press the button/keybind again to stop.");
-	NumCombo(C, "7.", "Where to find your recordings", "The default path for saving your recordings is in UnrealTournament/MovieMakerRecordings, unless you specified a different path.");
+	Say(C, "Before you start, make sure MMOpenGL is your renderer and MMOpenAL your audio driver (Preferences, then restart the game).");
+	Gap();
+	NumCombo(C, "1.", "Play a demo", "Play a demo using the Demo Manager (udemo).");
+	NumCombo(C, "2.", "Open this window", "From the Mod menu, or with the Open UTMM key set on the Movie Maker tab.");
+	NumCombo(C, "3.", "Choose your settings", "On the Movie Maker tab, set the frame rate, output format and resolution. Turn on motion blur or any other effects you want.");
+	NumCombo(C, "4.", "Decide from where you want to start recording", "A recording begins at the point where the demo is. Use the timeline at the bottom of this window to go there.");
+	NumCombo(C, "5.", "Start Recording", "Press Start Recording button or use your Record keybind. The window automatically closes. Press the button/keybind again to stop.");
+	NumCombo(C, "6.", "Where to find your recordings", "The default path for saving your recordings is in UnrealTournament/MovieMakerRecordings, unless you specified a different path.");
 	Gap();
 	Section(C, "Good to know");
 	Say(C, "Hover over any setting to read what it does in the help bar at the bottom of the window.");
 	Gap();
-	Say(C, "Settings are saved in System\\UTMovieMaker.ini.");
+	Say(C, "UTMovieMaker's settings are saved in System\\UTMovieMaker.ini, and the renderer's and audio driver's settings in System\\UnrealTournament.ini.");
 	Gap();
 	Section(C, "The timeline");
 	Say(C, "While a demo plays, the bottom of the window shows its timeline. Click or drag to seek, and use Pause. If your camera path tool shares its path, the path appears as an orange line, with Play Camera"
@@ -409,7 +410,7 @@ function PaintGuide(Canvas C)
 function PaintEffects(Canvas C)
 {
 	Section(C, "The tabs");
-	BoldCombo(C, "Movie Maker", "The recorder: frame rate, output format, resolution, motion blur, demo smoothing and render passes.");
+	BoldCombo(C, "Movie Maker", "The recorder: frame rate, output format, resolution, motion blur, demo smoothing, render passes and the on-screen recording text.");
 	Gap();
 	Section(C, "Render Settings");
 	Say(C, "Change how the game looks and sounds, on screen and in every recording.");
@@ -422,6 +423,8 @@ function PaintEffects(Canvas C)
 	BoldCombo(C, "Alpha Matte", "A black and white mask of the players, or the players on a transparent background (Alpha cutout).");
 	Gap();
 	BoldCombo(C, "Depth Map", "How far away everything is, for fog, depth of field or cutting out by distance. Can also be viewed on screen.");
+	Gap();
+	BoldCombo(C, "Clean Plate", "Shows the world as a clean plate (empty map without actors).");
 	Gap();
 	Section(C, "Effects");
 	Say(C, "These change the picture itself.");
@@ -449,19 +452,12 @@ function PaintRecording(Canvas C)
 	BoldCombo(C, "Quality", "For formats that compress, like JPG and .mp4. Higher = better and bigger. Around 90 is hard to tell from lossless.");
 	BoldCombo(C, "Compress videos", "Makes .mp4 files smaller at the same quality, but takes longer to encode.");
 	BoldCombo(C, "Resolution", "Record at the game's resolution, or at any size and aspect ratio you choose, for example 4K on a 1440p screen. Demos only.");
+	BoldCombo(C, "HUD Lock", "Lock the scaling of all HUD elements when using higher custom resolutions than your game resolution.");
 	BoldCombo(C, "Record sound", "Saves the game's sound with your footage, inside the video or as a separate .wav file. It stays in sync even when recording is slower than real time. Needs MMOpenAL.");
+	BoldCombo(C, "Demo music timing", "Controls which section to play when filming demos.");
 	BoldCombo(C, "Hear sound while recording demo takes", "Plays the sound on your speakers as you record. It may stutter, since recording isn't real time, but the saved sound is perfect.");
 	BoldCombo(C, "Output Name", "Names each recording and its folder. Codes: L = demo name, Y = year, M = month, D = day, H = hour, O = minute, S = second. Left empty: Capture1, Capture2...");
-	BoldCombo(C, "Output Folder", "Where recordings are saved. Default: UnrealTournament\\MovieMakerRecordings.");
-	Gap();
-	Section(C, "Demo Smoothing");
-	Say(C, "Demos store movement in small steps, so the first person view can look jerky. Smoothing fixes this for the player who recorded the demo.");
-	BoldCombo(C, "Frames behind", "How far behind the newest data the view is shown (1 to 4). More = smoother, less = closer to the original.");
-	BoldCombo(C, "Movement", "Smooths movement between demo steps, and keeps the player on lifts.");
-	BoldCombo(C, "Smooth steps", "Removes the jerkiness when walking on stairs. Needs Movement.");
-	BoldCombo(C, "Steady eye height", "Keeps the camera height still when he fires, dodges or lands. Needs Movement.");
-	BoldCombo(C, "Rotation", "Smooths aim and body turning.");
-	BoldCombo(C, "Remove view roll", "Keeps the view level when he fires or gets hit.");
+	BoldCombo(C, "Output Folder", "Where recordings are saved. Default: UnrealTournament\\MovieMakerRecordings. Open opens it in File Manager/Explorer.");
 	Gap();
 	Section(C, "Motion Blur (Demos only)");
 	Say(C, "Blurs movement the way a film camera does. Each frame is rendered several times at slightly different moments, and the pictures are blended.");
@@ -471,6 +467,15 @@ function PaintRecording(Canvas C)
 	BoldCombo(C, "Shutter shape", "How the pictures are weighted across the shutter: Even, Soft ends, Bell (strongest in the middle), Fading trail (newest strongest) or Wide gaussian.");
 	BoldCombo(C, "Frame blending", "How the pictures are combined. Picture: a plain average. Light: bright things smear brighter, like a camera sensor. Gamma: you set the amount.");
 	BoldCombo(C, "Gamma", "Used when Frame blending is set to Gamma. Higher = brighter things dominate the blur more.");
+	Gap();
+	Section(C, "Demo Smoothing");
+	Say(C, "Demos store movement in small steps, so the first person view can look jerky. Smoothing fixes this for the player who recorded the demo.");
+	BoldCombo(C, "Frames behind", "How far behind the newest data the view is shown (1 to 4). More = smoother, less = closer to the original.");
+	BoldCombo(C, "Movement", "Smooths movement between demo steps, and keeps the player on lifts.");
+	BoldCombo(C, "Smooth steps", "Removes the jerkiness when walking on stairs. Needs Movement.");
+	BoldCombo(C, "Steady eye height", "Keeps the camera height still when he fires, dodges or lands. Needs Movement.");
+	BoldCombo(C, "Rotation", "Smooths aim and body turning.");
+	BoldCombo(C, "Remove view roll", "Keeps the view level when he fires or gets hit.");
 	Gap();
 	Section(C, "NPLoader in demos");
 	Say(C, "Demos recorded on servers with NPLoader can minimise the game to offer installing packages. UTMovieMaker silences this while a demo plays, so your recording isn't interrupted. Seeking back is safe.");
@@ -484,6 +489,7 @@ function PaintCredits(Canvas C)
 {
 	Section(C, "UTMovieMaker");
 	BoldCombo(C, "Berserker", "the mod, and the movie-making modifications in MMOpenGL and MMOpenAL.");
+	BoldCombo(C, "Xclusive", "UdemoMR, a proof of concept that recorded demos frame by frame and ultimately became the inspiration for UTMovieMaker.");
 	Gap();
 	Section(C, "MMOpenGL");
 	Say(C, "Built on OldUnreal's OpenGL renderer for UT 469.");

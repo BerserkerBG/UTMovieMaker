@@ -33,8 +33,8 @@ var UWindowSmallButton BDefaults;
 // 1 Balanced, 2 Competitive), MeshDetail, PawnBrightness, ScreenFlashes.
 var int AAMode, AASamples, SSAAFactor, GammaPick, MeshDetail;
 var float PawnBright;
-var bool bFlashes, bCoronas, bPauseMouse, bDetail, bVolumetric, bNoStack;
-var UWindowCheckbox CbFlash, CbCorona, CbPauseMouse, CbDetail, CbVolumetric, CbNoStack;
+var bool bFlashes, bCoronas, bPauseMouse, bDetail, bVolumetric, bNoStack, bAtlas;
+var UWindowCheckbox CbFlash, CbCorona, CbPauseMouse, CbDetail, CbVolumetric, CbNoStack, CbAtlas;
 var float Cache[100];            // the renderer's values by their number (see Real), read now and then (see SyncMore)
 // Bloom layers: three glows stacked, each with its own settings; the rows
 // under the layer buttons show the chosen one's (Layer 0-2; LastLayer keeps
@@ -62,7 +62,7 @@ var bool bSkyBad;               // the image did not load
 var bool bOurs;                 // the renderer is MMOpenGL
 var int ReadWait;               // frames until they are read again
 var UWindowCheckbox CbBloom;    // the renderer's BloomOn
-var UWindowCheckbox CbIn[5];    // Bloom in passes: Main, Alpha Matte, X-Ray, Echoes, Wireframe (BM_PassSettings.BloomIn)
+var UWindowCheckbox CbIn[6];    // Bloom in passes: Main, Alpha Matte, X-Ray, Echoes, Wireframe, Clean Plate (BM_PassSettings.BloomIn)
 var int PassHead;               // the "Bloom in passes" heading's number in Head
 var int ViewMode;               // 0 the picture, 1 the glow alone, 2 half and half (MOVIEVIEW; the renderer's, not saved: read back in ReadPicture)
 
@@ -89,6 +89,8 @@ function Created()
 		"Stops distant meshes from losing detail.");
 	AddRow(70, "Brighter Pawns", 1.0, 3.0, 1.0, 3.0,
 		"Makes players, bots and monsters brighter.");
+	CbAtlas = AddCheck("Lightmap atlas",
+		"Packs the level's lightmaps (its baked lighting) into a few large textures, which can improve performance.");
 	CbDetail = AddCheck("Detail textures",
 		"Adds fine texture detail to surfaces seen up close.");
 	CbVolumetric = AddCheck("Volumetric lighting",
@@ -151,6 +153,7 @@ function Created()
 	CbIn[0] = AddCheck("Main", "Applies bloom to the Main pass. Needs Bloom on.");
 	CbIn[2] = AddCheck("X-Ray", "Applies bloom to the X-Ray pass. Needs Bloom on.");
 	CbIn[3] = AddCheck("Echoes", "Applies bloom to the Echoes pass. Needs Bloom on.");
+	CbIn[5] = AddCheck("Clean Plate", "Applies bloom to the Clean Plate pass. Needs Bloom on.");
 
 	AddHead("Sky (Offline and demos)");
 	CbSky = AddCheck("Replace the sky",
@@ -421,6 +424,16 @@ function SetDev(string Prop, string V)
 		GetPlayerOwner().ConsoleCommand("set" @ Dev @ Prop @ V);
 }
 
+// The level's lightmaps are made again at once, packed or not (FLUSH): no
+// reload needed.
+function SetAtlas(bool bOn)
+{
+	bAtlas = bOn;
+	SetDev("UseLightmapAtlas", string(bAtlas));
+	if (bOurs && GetPlayerOwner() != None)
+		GetPlayerOwner().ConsoleCommand("FLUSH");
+}
+
 function string GetDev(string Prop)
 {
 	if (GetPlayerOwner() == None)
@@ -467,6 +480,7 @@ function ReadPicture()
 	bFlashes = GetDev("ScreenFlashes") ~= "True";
 	bCoronas = GetDev("Coronas") ~= "True";
 	bDetail = GetDev("DetailTextures") ~= "True";
+	bAtlas = GetDev("UseLightmapAtlas") ~= "True";
 	bVolumetric = GetDev("VolumetricLighting") ~= "True";
 	bNoStack = GetDev("SpriteNoStack") ~= "True";
 	bPauseMouse = GetDev("DemoPauseMouse") ~= "True";
@@ -598,6 +612,7 @@ function SyncMore()
 	SyncCheck(CbFlash, bFlashes);
 	SyncCheck(CbCorona, bCoronas);
 	SyncCheck(CbDetail, bDetail);
+	SyncCheck(CbAtlas, bAtlas);
 	SyncCheck(CbVolumetric, bVolumetric);
 	SyncCheck(CbNoStack, bNoStack);
 	SyncCheck(CbPauseMouse, bPauseMouse);
@@ -622,7 +637,7 @@ function SyncMore()
 			LayerState[i].SetText("OFF");
 		LayerState[i].SetTextColor(Pen(bOurs && Cache[10] > 0.5 && Cache[OnId(i)] > 0.5));
 	}
-	for (i = 0; i < 5; i++)
+	for (i = 0; i < 6; i++)
 		SyncCheck(CbIn[i], class'BM_PassSettings'.default.BloomIn[i] != 0);
 	for (i = 0; i < NumTriples * 3; i++)
 		if (!TripleBox[i].Typing() && TripleBox[i].GetValue() != string(int(Get(TripleId(i)) + 0.5)))
@@ -637,7 +652,7 @@ function SyncMore()
 	LockCheck(CbLayer, !bGlow);
 	for (i = 12; i <= 16; i++)
 		LockRow(i, !bLayerOn);
-	for (i = 0; i < 5; i++)
+	for (i = 0; i < 6; i++)
 		LockCheck(CbIn[i], !bGlow);
 	if (!bGlow)
 		Head[PassHead].SetTextColor(Grey);
@@ -789,6 +804,8 @@ function Act(UWindowDialogControl C, byte E)
 		SetDev("Coronas", "True");
 		bDetail = true;
 		SetDev("DetailTextures", "True");
+		if (!bAtlas)
+			SetAtlas(true);
 		bVolumetric = true;
 		SetDev("VolumetricLighting", "True");
 		bPauseMouse = true;
@@ -797,10 +814,17 @@ function Act(UWindowDialogControl C, byte E)
 		SkyPath = "";
 		SetDev("SkyImage", "");
 		SkyBox.PutText("");
-		for (i = 0; i < 5; i++)
+		for (i = 0; i < 6; i++)
 			class'BM_PassSettings'.default.BloomIn[i] = byte(i != 1);
 		Save();
 		ReadWait = 0;
+		return;
+	}
+	if (E == DE_Change && C == CbAtlas)
+	{
+		if (CbAtlas.bChecked != bAtlas)
+			SetAtlas(CbAtlas.bChecked);
+		Save();
 		return;
 	}
 	if (E == DE_Change && C == CbNoStack)
@@ -873,7 +897,7 @@ function Act(UWindowDialogControl C, byte E)
 		return;
 	}
 	if (E == DE_Change)
-		for (i = 0; i < 5; i++)
+		for (i = 0; i < 6; i++)
 			if (C == CbIn[i])
 			{
 				class'BM_PassSettings'.default.BloomIn[i] = byte(CbIn[i].bChecked);

@@ -170,8 +170,47 @@ namespace MMTime
 		StatLast = T;
 	}
 
+	// A demo's first frames. Loading the level and its packages makes the
+	// first frames long, and a demo played by time would jump ahead by them,
+	// its first moments never seen. Until ten frames in a row are quick (or
+	// 120 frames have gone), no frame moves a new demo on by more than 1/60 s:
+	// it plays from its first frame, without a pause.
+	static ULevel* SeenLevel = nullptr;
+	static INT     Settling  = 0;
+	static INT     QuickRun  = 0;
+
+	static UBOOL DemoLevel(ULevel* L)
+	{
+		UDemoRecDriver* D = (L && L->DemoRecDriver) ? Cast<UDemoRecDriver>(L->DemoRecDriver) : nullptr;
+		return D && D->ServerConnection;
+	}
+
+	static FLOAT DemoStartStep(UEngine* This, FLOAT DeltaTime)
+	{
+		UGameEngine* Game = Cast<UGameEngine>(This);
+		ULevel* L = Game ? Game->GLevel : nullptr;
+		if (L != SeenLevel)
+		{
+			SeenLevel = L;
+			Settling = DemoLevel(L) ? 120 : 0;
+			QuickRun = 0;
+		}
+		if (Settling <= 0)
+			return DeltaTime;
+		QuickRun = (DeltaTime < 0.05f) ? QuickRun + 1 : 0;
+		if (QuickRun >= 10 || !DemoLevel(L))
+		{
+			Settling = 0;
+			return DeltaTime;
+		}
+		Settling--;
+		return Min(DeltaTime, 1.0f / 60.0f);
+	}
+
 	static void HookTick(UEngine* This, FLOAT DeltaTime)
 	{
+		if (LockStep <= 0.0)
+			DeltaTime = DemoStartStep(This, DeltaTime);
 		if (LockStep > 0.0)
 		{
 			DeltaTime = (FLOAT)LockStep;
@@ -576,6 +615,11 @@ void UOpenGLRenderDevice::MMTimeTexture()
 }
 
 // Right before the buffer swap.
+UBOOL MMTimeUnpaced()
+{
+	return MMTime::Hooked && MMTime::LockStep > 0.0 && MMTime::TakePace <= 0.0;
+}
+
 void UOpenGLRenderDevice::MMTimePace()
 {
 	MMTimeSetup();

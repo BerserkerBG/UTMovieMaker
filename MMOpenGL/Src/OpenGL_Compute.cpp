@@ -707,10 +707,6 @@ void FOpenGLBase::SetComputeCMAA2_EdgeDetect( const FOpenGLTexture& InputTexture
 		WriteCMAA2_EdgeDetect(Out);
 		if ( !CreateAndCompileShader(*Out, Compute.Shaders.CMAA2_EdgeDetect, Compute.Programs.CMAA2_EdgeDetect, bCompileOnly) )
 			return;
-
-		// Init uniform tracker
-		PaletteTextureUpdateUniform.Location = 1;
-		PaletteTextureUpdateUniform.Value = FGL::uint32x2(INDEX_NONE, INDEX_NONE);
 	}
 
 	if ( bCompileOnly )

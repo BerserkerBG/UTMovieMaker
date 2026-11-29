@@ -2,15 +2,15 @@
 # every git checkout against its commit, so a release can only be built from
 # these exact files.
 
-UT_PATCH=469f-rc6
-UT_REL=https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469f-rc6
+UT_PATCH=469f-rc7
+UT_REL=https://github.com/OldUnreal/UnrealTournamentPatches/releases/download/v469f-rc7
 
 SDK_ZIP=OldUnreal-UTPatch469f-SDK-Windows.zip
-SDK_SHA=cdf1b5fe3a3f5a279303c5eb936a5c0ddfe7bcf4580138bb547b56d9e8c4ed6e
+SDK_SHA=07d18e085ee10e1912296dab20d320b9601f292da85cf927c9c4a1ae46e88e92
 LINUX_TAR=OldUnreal-UTPatch469f-Linux-amd64.tar.bz2
-LINUX_SHA=60ae644515b7506bd3a04c46aaa205c73ac9023802e91f039f99af975f59323b
+LINUX_SHA=bcd45160ab25752b33b88f155bf102a6fe6f9c7cff3e60a5c8b71a39848c4499
 WIN_ZIP=OldUnreal-UTPatch469f-Windows-amd64.zip
-WIN_SHA=b8de78a4dca46ec8d56fbcd4f1f4bdc41796a1c480f184308b1b1646e7129fdc
+WIN_SHA=b32335f3d37091c3e3b994aa3249372403af8fe6a42b952c30a5ac84a3428114
 
 # UT GOTY CD 1, for the few retail packages udemo needs to load when
 # UTMovieMaker.u is compiled (nothing from it is shipped).

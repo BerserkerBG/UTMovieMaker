@@ -10,11 +10,14 @@
 	the stock driver's.
 
 	Commands (sent by UTMovieMaker):
-	  MOVIEAUDIO BEGIN [FILE=<path.wav>] [RATE=48000] [NOWAV] [NOVIDEO] [LIVE]
+	  MOVIEAUDIO BEGIN [FILE=<path.wav>] [RATE=48000] [NOWAV] [NOVIDEO] [LIVE] [MUSICAT=<ms>]
 	      switch to the loopback device; take time starts at 0. NOWAV: no
 	      .wav, the mix only feeds the take's video file; NOVIDEO: the .wav
 	      only, the video file gets no sound. LIVE: the mix is also played
-	      on the speakers as it is made (MMMonitor below).
+	      on the speakers as it is made (MMMonitor below). MUSICAT: the
+	      song (a module) starts the take that far into it, counted from
+	      where the level starts it (its song section), wrapped round at
+	      its end; without it the song goes on from where it was.
 	  MOVIEAUDIO TO <seconds> | TO FRAME=<n> SUB=<part> FPS=<rate>
 	      mix up to that take time; sent before each step moves the world,
 	      so a sound starts on the frame that first shows its cause
@@ -64,6 +67,8 @@ static void* MMRendererSym(const char* Name)
 DOUBLE  GMMAudioClock = -1.0;
 FString GMMMusicResumeTitle;
 INT     GMMMusicResumeMs = 0;
+static INT   GMMMusicAtMs = -1;        // BEGIN's MUSICAT (-1: none)
+static UBOOL GMMMusicFromSection = 0;  // GMMMusicResumeMs counts from the song section's start
 
 extern UBOOL GFilterExtensionLoaded;
 extern UBOOL GEffectsExtensionLoaded;
@@ -326,7 +331,14 @@ UBOOL UALAudioSubsystem::MMSwitchDevice(UBOOL bLoopback, INT InRate)
 			const INT Ahead = Queued * (MUSIC_BUFFER_SIZE / 4) - Offset;   // (16-bit stereo; the offset counts from the queue's first buffer, played ones too)
 			GMMMusicResumeMs = Max(Fi.time - (INT)((DOUBLE)Max(Ahead, 0) * 1000.0 / H->SampleRate), 1);
 			GMMMusicResumeTitle = H->MusicTitle;
+			// a take with its music on a clock: from there instead
+			if ( bLoopback && GMMMusicAtMs >= 0 )
+			{
+				GMMMusicResumeMs = GMMMusicAtMs;
+				GMMMusicFromSection = 1;
+			}
 		}
+		GMMMusicAtMs = -1;
 		debugf(TEXT("MMOpenAL: switching device; song %s at %.2f s"), H ? *H->MusicTitle : TEXT("none"), GMMMusicResumeMs / 1000.0);
 	}
 	for ( TObjectIterator<UMusic> MusicIt; MusicIt; ++MusicIt )
@@ -543,6 +555,12 @@ UBOOL UALAudioSubsystem::MMExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Header(*File, 0);
 		}
 		FileName = Path;
+		GMMMusicAtMs = -1;
+		{
+			INT At = -1;
+			if ( Parse(Str, TEXT("MUSICAT="), At) && At >= 0 )
+				GMMMusicAtMs = At;
+		}
 		if ( !MMSwitchDevice(1, Rate) )
 		{
 			if ( File )
@@ -728,18 +746,32 @@ void MMTakeOverStockSettings(UObject* Subsystem)
 // rest is played through silently.
 void MMResumeMusic(ALAudioMusicHandle* MusicHandle)
 {
-	if (GMMMusicResumeMs > 0 && GMMMusicResumeTitle == MusicHandle->MusicTitle)
+	if ((GMMMusicResumeMs > 0 || GMMMusicFromSection) && GMMMusicResumeTitle == MusicHandle->MusicTitle)
 	{
-		xmp_seek_time(MusicHandle->xmpcontext, GMMMusicResumeMs);
+		INT Target = GMMMusicResumeMs;
+		if (GMMMusicFromSection)
+		{
+			// Counted from the song section's start (where the level starts
+			// the song): one frame played finds its time; wrapped round at
+			// the song's end, as it loops.
+			struct xmp_frame_info Fi;
+			xmp_play_frame(MusicHandle->xmpcontext);
+			xmp_get_frame_info(MusicHandle->xmpcontext, &Fi);
+			const INT T0 = Max(Fi.time - Fi.frame_time / 1000, 0);
+			const INT Len = Fi.total_time - T0;
+			Target = T0 + (Len > 0 ? Target % Len : Target);
+		}
+		xmp_seek_time(MusicHandle->xmpcontext, Target);
 		for (INT n = 0; n < 60000; n++)
 		{
 			struct xmp_frame_info Fi;
 			xmp_get_frame_info(MusicHandle->xmpcontext, &Fi);
-			if (Fi.time + Fi.frame_time / 1000 >= GMMMusicResumeMs || xmp_play_frame(MusicHandle->xmpcontext) != 0)
+			if (Fi.time + Fi.frame_time / 1000 >= Target || xmp_play_frame(MusicHandle->xmpcontext) != 0)
 				break;
 		}
-		debugf(TEXT("MMOpenAL: %s goes on from %.2f s"), *MusicHandle->MusicTitle, GMMMusicResumeMs / 1000.0);
+		debugf(TEXT("MMOpenAL: %s goes on from %.2f s"), *MusicHandle->MusicTitle, Target / 1000.0);
 	}
 	GMMMusicResumeTitle = TEXT("");
 	GMMMusicResumeMs = 0;
+	GMMMusicFromSection = 0;
 }

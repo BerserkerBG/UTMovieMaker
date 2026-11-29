@@ -27,5 +27,5 @@ for f in "$SRC"/Src/*.cpp; do
 done
 lld-link /dll /out:"$O/MMOpenGL.dll" /machine:x64 /libpath:$M/crt/lib/x86_64 /libpath:$M/sdk/lib/um/x86_64 /libpath:$M/sdk/lib/ucrt/x86_64 \
   "$O"/*.obj $SD/Core/Lib/x64/Core.lib $SD/Engine/Lib/x64/Engine.lib $SD/Render/Lib/x64/Render.lib \
-  opengl32.lib user32.lib gdi32.lib kernel32.lib advapi32.lib ole32.lib dxgi.lib d3d11.lib
+  opengl32.lib user32.lib gdi32.lib kernel32.lib advapi32.lib ole32.lib shell32.lib dxgi.lib d3d11.lib
 ls -la "$O/MMOpenGL.dll"

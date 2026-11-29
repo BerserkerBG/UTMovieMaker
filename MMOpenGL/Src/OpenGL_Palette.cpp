@@ -43,8 +43,9 @@ void FGL::FPalettePool::Flush()
 	FMemMark Mark(GMem);
 
 	// Unbind this slot from all contexts
-	for ( INT i=0; i<FOpenGLBase::Instances.Num(); i++)
-		FOpenGLBase::Instances(i)->BindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0);
+	// While it is shared with CMAA2 indirect buffer, it's better to be safe than sorry.
+	for ( FOpenGLBase::TContextIterator iGL; iGL; ++iGL)
+		iGL->BindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0);
 
 	GLuint* Buffers = new(GMem, Blocks.Num()) GLuint;
 	for ( INT i=0; i<Blocks.Num(); i++)

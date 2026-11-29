@@ -71,6 +71,7 @@ const TCHAR *UOpenGLRenderDevice::g_pSection = TEXT("MMOpenGL.MMOpenGLRenderDevi
 
 static BYTE InternalContextType = CONTEXTTYPE_DETECT;
 static const TCHAR* RenderPathName = TEXT("");
+static bool InvalidateMainDepthBuffer = true;
 
 UOpenGLRenderDevice::SetGLProc UOpenGLRenderDevice::SetGL[CONTEXTTYPE_MAX] = 
 {
@@ -1055,6 +1056,12 @@ UBOOL UOpenGLRenderDevice::Exec( const TCHAR* Cmd, FOutputDevice& Ar)
 			return 1;
 		}
 #endif
+		else if ( ParseCommand(&Cmd, TEXT("DepthInvalidate")) )
+		{
+			InvalidateMainDepthBuffer = !InvalidateMainDepthBuffer;
+			Ar.Logf(TEXT("%s depth invalidation."), !InvalidateMainDepthBuffer ? TEXT("Disabled") : TEXT("Enabled"));
+			return 1;
+		}
 	}
 	else if ( ParseCommand(&Cmd, TEXT("GetRes")) )
 	{
@@ -1122,6 +1129,7 @@ void UOpenGLRenderDevice::Lock(FPlane InFlashScale, FPlane InFlashFog, FPlane Sc
 {
 	// MMOpenGL: animated textures follow the texture clock (MM_Time.cpp)
 	MMTimeTexture();
+	MMProfMark(MMPROF_LOCK);
 
 	UTGLR_DEBUG_CALL_COUNT(Lock);
 	guard(UOpenGLRenderDevice::Lock);
@@ -1393,6 +1401,7 @@ void UOpenGLRenderDevice::Unlock(UBOOL Blit)
 {
 	UTGLR_DEBUG_CALL_COUNT(Unlock);
 	guard(UOpenGLRenderDevice::Unlock);	
+	MMProfMark(MMPROF_UNLOCK);
 
 	FlushDrawBuffers();
 	if ( GMMWireNow )
@@ -1434,8 +1443,23 @@ void UOpenGLRenderDevice::Unlock(UBOOL Blit)
 
 		MMUnlockFrame();   // MMOpenGL: capture copy and frame pacing
 
-		//Swap buffers (MMOpenGL: skipped with MOVIESWAP 0)
-		if ( !GMMNoSwap )
+		// Invalidate depth buffer, this prevents a flush to VRAM in tiled GPU's (Apple, VideoCore)
+		// (MMOpenGL: after the capture copy, which can still read depth, and only
+		// on the window's framebuffer - GL_DEPTH names no attachment of an FBO)
+		if ( FOpenGLBase::SupportsDataInvalidation && InvalidateMainDepthBuffer )
+		{
+			GLint DrawFBO = 0;
+			FOpenGLBase::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING_EXT, &DrawFBO);
+			if ( DrawFBO == 0 )
+			{
+				const GLenum Attachments[] = { GL_DEPTH };
+				FOpenGLBase::glInvalidateFramebuffer(GL_FRAMEBUFFER, ARRAY_COUNT(Attachments), Attachments);
+			}
+		}
+
+		//Swap buffers (MMOpenGL: skipped with MOVIESWAP 0, and for most
+		//frames of an unpaced take: MMShowThisFrame)
+		if ( MMShowThisFrame() )
 		{
 #ifdef __UNIX__
 		guard(SwapWindow)
@@ -1457,6 +1481,7 @@ void UOpenGLRenderDevice::Unlock(UBOOL Blit)
 	}
 
 	TexturePool.Unlock();
+	MMProfMark(MMPROF_END);
 
 	--LockCount;
 
@@ -1635,6 +1660,14 @@ void UOpenGLRenderDevice::DrawTile(FSceneNode* Frame, FTextureInfo& Info, FLOAT 
 	PolyFlags = FixPolyFlags(PolyFlags, UseMaskedStorage);
 	bool bUnlit = !!(PolyFlags & PF_Modulated);
 
+	// MMOpenGL: HUD lock - the HUD's draws scaled up (MM_Device.cpp)
+	if ( MMHudScaled(Z) )
+	{
+		MMHudSpan(X, XL);
+		MMHudSpan(Y, YL);
+		PolyFlags = MMHudFlags(PolyFlags);
+	}
+
 	PolyFlags |= PF_Gouraud;              // All tile flags buffer the color
 	PolyFlags &= ~(PF_Unlit|PF_TwoSided); // These flags are irrelevant and must be removed
 
@@ -1676,6 +1709,15 @@ void UOpenGLRenderDevice::Draw2DLine(FSceneNode* Frame, FPlane Color, DWORD Line
 	guard(UOpenGLRenderDevice::Draw2DLine);
 	if ( MMHudHidden() )
 		return;   // the depth view: no HUD over it (see MMHudHidden)
+
+	// MMOpenGL: HUD lock - the HUD's lines scaled up (MM_Device.cpp)
+	if ( MMHudScaled(P1.Z) )
+	{
+		P1.X *= GMMHudScale;
+		P1.Y *= GMMHudScale;
+		P2.X *= GMMHudScale;
+		P2.Y *= GMMHudScale;
+	}
 
 	// Render path
 	if ( m_pDraw2DLine )
@@ -1799,6 +1841,22 @@ void UOpenGLRenderDevice::DrawTileList(const FSceneNode* Frame, const FTextureIn
 	PolyFlags = FixPolyFlags(PolyFlags, UseMaskedStorage) & ~(PF_Unlit|PF_TwoSided);
 	PolyFlags |= PF_Gouraud; // Always buffer color
 
+	// MMOpenGL: HUD lock - the HUD's tiles scaled up (MM_Device.cpp)
+	static TArray<FTileRect> HudTiles;
+	if ( MMHudScaled(Z) && NumTiles > 0 )
+	{
+		HudTiles.SetSize(NumTiles);
+		for ( INT i = 0; i < NumTiles; i++ )
+		{
+			FTileRect& T = HudTiles(i);
+			T = Tiles[i];
+			MMHudSpan(T.X, T.XL);
+			MMHudSpan(T.Y, T.YL);
+		}
+		Tiles = &HudTiles(0);
+		PolyFlags = MMHudTextFlags(PolyFlags);
+	}
+
 	// Adjust CacheID
 	FGL::FixCacheID((FTextureInfo&)Info, UseMaskedStorage);
 
@@ -1917,6 +1975,7 @@ void UOpenGLRenderDevice::ReadPixels(FColor* Pixels) {
 	GLuint ShotFBO = 0, ShotRB = 0;   // MMOpenGL: picture-sized copy for SSAA/MSAA
 	{
 		INT i = Offscreen.CurrentBuffer;
+		// (MMOpenGL: an upscaled target is read through the picture-sized copy below)
 		if (i >= 0 && i < Offscreen.Buffers && Offscreen.RenderTarget[i].IsValid())
 		{
 			GLint CurrentReadFBO = 0, CurrentDrawFBO = 0;

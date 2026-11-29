@@ -8,8 +8,9 @@
 // level's own update and before the frame is drawn.
 //
 // The effects are actors of their own, made here: BM_Repeater (the echoes of
-// the recorder) and BM_Matte (the black world with white players). Their
-// order in a frame matters (see Frame). And X-ray (BM_XRay), last.
+// the recorder), BM_Matte (the black world with white players) and BM_Clean
+// (the clean plate). Their order in a frame matters (see Frame). And X-ray
+// (BM_XRay), last.
 //
 // And the recorder's smoothing (BM_RecSmooth), made here once and left to
 // itself: it does its work in its own update, earlier in the frame, so the
@@ -22,6 +23,7 @@ var DemoPlaybackSpec Spec;      // the same actor, when it is udemo's spectator
 var PlayerPawn Rec;             // the player who recorded the demo (None in a server's demo)
 var BM_Repeater Repeater;
 var BM_Matte Matte;
+var BM_Clean Clean;
 var BM_XRay XRay;               // X-ray, while it is on (see XRayFrame)
 var BM_RecSmooth Smooth;        // the recorder's smoothing (see the top)
 var BM_NPLGuard NPLGuard;       // keeps NPLoader's client code out of a demo (see Frame)
@@ -33,7 +35,8 @@ var string SentHud, SentBloom, SentGrade;  // what the renderer was told last (M
 // Matte dresses players up for the frame to be drawn, and takes the dress
 // off again at the start of the next frame's work (Undress), before anything
 // here looks at them. So the Repeater, which comes next, notes the recorder
-// as he really looks, and Matte, last, dresses him and his echoes alike.
+// as he really looks, and Matte dresses him and his echoes alike. Clean
+// Plate does the same with what it leaves out (Restore, then Frame, last).
 function Frame(BM_Watch W)
 {
 	FindDemo();
@@ -55,12 +58,22 @@ function Frame(BM_Watch W)
 		if (Repeater != None)
 			Repeater.Core = self;
 	}
+	if (Clean == None || Clean.bDeleteMe)
+	{
+		Clean = Spawn(class'BM_Clean');
+		if (Clean != None)
+			Clean.Core = self;
+	}
+	if (Clean != None)
+		Clean.Restore();
 	if (Matte != None)
 		Matte.Undress();
 	if (Repeater != None)
 		Repeater.Frame();
 	if (Matte != None)
 		Matte.Frame(W);
+	if (Clean != None)
+		Clean.Frame();
 	XRayFrame();
 }
 
@@ -68,12 +81,12 @@ function Frame(BM_Watch W)
 // Wireframe and Depth tabs (or a take's pass) want them, while a demo plays.
 // Only what has changed is sent (see BM_WireSettings.Sync).
 //
-// And the HUD: left out (MOVIEHUD 0) in frames with wireframe, Alpha Matte or
-// the depth view - not with X-ray, which draws over the picture as the HUD
+// And the HUD: left out (MOVIEHUD 0) in frames with wireframe, Alpha Matte,
+// Clean Plate or the depth view - not with X-ray, which draws over the picture as the HUD
 // does. And bloom in a take's pass as the Render Settings tab's Bloom in passes says.
 function RenderFrame()
 {
-	local bool bWire, bView, bMatte, bXRay;
+	local bool bWire, bView, bMatte, bXRay, bClean;
 	local string S;
 	local int B;
 
@@ -86,7 +99,8 @@ function RenderFrame()
 	class'BM_DepthSettings'.static.Sync(Viewer, bView);
 	bMatte = Spec != None && class'BM_MatteSettings'.default.bEnabled && !class'BM_PassSettings'.default.bHideMatte;
 	bXRay = Spec != None && class'BM_XRaySettings'.default.bEnabled && !class'BM_PassSettings'.default.bHideXRay;
-	if ((bWire || bView || bMatte) && !bXRay)
+	bClean = class'BM_CleanSettings'.static.Active(Spec != None);
+	if ((bWire || bView || bMatte || bClean) && !bXRay)
 		S = "MOVIEHUD 0";
 	else
 		S = "MOVIEHUD 1";
@@ -206,6 +220,8 @@ function Shutdown()
 		Matte.Shutdown();
 	if (Repeater != None && !Repeater.bDeleteMe)
 		Repeater.Shutdown();
+	if (Clean != None && !Clean.bDeleteMe)
+		Clean.Shutdown();
 	if (XRay != None && !XRay.bDeleteMe)
 		XRay.Destroy();
 	XRay = None;
@@ -218,6 +234,8 @@ event Destroyed()
 		Matte.Destroy();
 	if (Repeater != None && !Repeater.bDeleteMe)
 		Repeater.Destroy();
+	if (Clean != None && !Clean.bDeleteMe)
+		Clean.Destroy();
 	if (XRay != None && !XRay.bDeleteMe)
 		XRay.Destroy();
 	Super.Destroyed();

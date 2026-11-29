@@ -60,6 +60,8 @@ namespace FGL
 
 			VertexParam0,
 			SpriteDepth,    // MMOpenGL: SpriteNoStack - a translucent draw's alpha its nearness (1 - depth)
+			Crisp,          // MMOpenGL: HUD lock - the base texture sampled sharp-bilinear
+			TextEdge,       // MMOpenGL: HUD lock - text: its alpha's 0.5 edge drawn smooth and sharp
 
 			MAX,
 		};
@@ -154,6 +156,8 @@ namespace FGL
 
 			PROGRAM_BIT(VertexParam0),
 			PROGRAM_BIT(SpriteDepth),
+			PROGRAM_BIT(Crisp),
+			PROGRAM_BIT(TextEdge),
 
 			// Aliases
 			BlitSSAA        = NoNearZ, // Frag
@@ -166,7 +170,7 @@ namespace FGL
 
 			// Shader stage bits
 			VertexMask      = TextureMask | Color0 | Color1 | DistanceFogMask | DervMapped | ZoneLight | VertexParam0 | VertexIDMask | SpecialMask,
-			FragmentMask    = TextureMask | Color0 | Color1 | ColorGlobal | ColorCorrection | ColorCorrectionAlpha | DistanceFogMask | AlphaTest | AlphaHack | DervMapped | NoNearZ | ZoneLight | SpriteDepth | SpecialMask,
+			FragmentMask    = TextureMask | Color0 | Color1 | ColorGlobal | ColorCorrection | ColorCorrectionAlpha | DistanceFogMask | AlphaTest | AlphaHack | DervMapped | NoNearZ | ZoneLight | SpriteDepth | Crisp | TextEdge | SpecialMask,
 
 			#undef PROGRAM_BIT
 		};

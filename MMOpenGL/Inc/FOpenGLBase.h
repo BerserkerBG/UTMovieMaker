@@ -547,6 +547,40 @@ public:
 	void SetComputeCMAA2_FinalizeIndirect( GLuint CandidatesBuffer, GLuint IndirectBuffer );
 	void SetComputeCMAA2_ProcessCandidates( const FOpenGLTexture& InputColor, const FOpenGLTexture& InputEdges, GLuint CandidatesBuffer, GLuint OutputColorImage );
 
+	// Iterates through all contexts and activates them
+	// Then restores the initial context
+	class TContextIterator
+	{
+	public:
+		TContextIterator() : StartGL(FOpenGLBase::ActiveInstance), i(-1)
+		{
+			++*this;
+		}
+
+		~TContextIterator()
+		{
+			if ( StartGL && (FOpenGLBase::ActiveInstance != StartGL) )
+				StartGL->MakeCurrent(StartGL->Window);
+		}
+
+		void operator++()
+		{
+			while ( ++i < FOpenGLBase::Instances.Num() )
+			{
+				FOpenGLBase* GL = FOpenGLBase::Instances(i);
+				if ( GL && GL->MakeCurrent(GL->Window) )
+					return;
+			}
+		}
+
+		operator bool()           const { return i < FOpenGLBase::Instances.Num(); }
+		FOpenGLBase* operator*()  const { return FOpenGLBase::Instances(i); }
+		FOpenGLBase* operator->() const { return FOpenGLBase::Instances(i); }
+
+	private:
+		FOpenGLBase* StartGL;
+		INT i;
+	};
 };
 
 

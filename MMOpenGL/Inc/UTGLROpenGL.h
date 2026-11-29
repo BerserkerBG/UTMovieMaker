@@ -368,6 +368,8 @@ enum EPolyFlagsExt
 	PF_AlphaHack     = PF_NoMerge,
 	PF_NoZReject     = PF_Memorized,
 	PF_NoNearZ       = PF_Portal,
+	PF_HudCrisp      = PF_HighShadowDetail,   // MMOpenGL: HUD lock, crisp scaling (MMHudFlags)
+	PF_HudText       = PF_LowShadowDetail,    // MMOpenGL: HUD lock, text with smoothed edges (MMHudTextFlags)
 #if !UTGLR_USES_ALPHABLEND
 	PF_AlphaBlend    = 0,
 #endif
@@ -825,6 +827,10 @@ class UOpenGLRenderDevice : public URenderDevice {
 	// Wireframe (MM_Wire.cpp). Kinds: 0 world, 1 mesh/decal, 2 sprite,
 	// 3 first-person weapon, 4 player. See MMWireBegin for the return codes.
 	INT   MMWireBegin(INT Kind, DWORD PolyFlags = 0);
+	void  MMHudLockFrame();
+	UBOOL MMHudScaled(FLOAT Z);
+	DWORD MMHudFlags(DWORD PolyFlags);
+	DWORD MMHudTextFlags(DWORD PolyFlags);
 	INT   MMMeshKind(const FTextureInfo& Info);
 	void  MMWireFrameBegin(FSceneNode* Frame);
 	void  MMWireCollect(FSceneNode* Frame, FSurfaceInfo& Surface, FSurfaceFacet& Facet);
@@ -1254,6 +1260,12 @@ inline FProgramID FASTCALL UOpenGLRenderDevice::GetProgramID( DWORD PolyFlags)
 	// how near it is in alpha, for the sprites' layer
 	if ( GMMSpriteNow && (PolyFlags & PF_Translucent) && !(PolyFlags & PF_Modulated) )
 		ProgramID |= FGL::Program::SpriteDepth;
+
+	// MMOpenGL: HUD lock, crisp scaling (MM_Device.cpp)
+	if ( PolyFlags & PF_HudCrisp )
+		ProgramID |= FGL::Program::Crisp;
+	if ( PolyFlags & PF_HudText )
+		ProgramID |= FGL::Program::TextEdge;
 
 	// Alpha Test (MMOpenGL: and additive draws while bloom tags the stencil)
 	if ( PolyFlags & (PF_Masked|PF_AlphaBlend|PF_Highlighted) || (GMMBloomFaint && (PolyFlags & PF_Translucent)) )

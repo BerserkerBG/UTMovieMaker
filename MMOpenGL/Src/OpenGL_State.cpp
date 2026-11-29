@@ -107,18 +107,10 @@ void UOpenGLRenderDevice::Flush(UBOOL AllowPrecache)
 	guard(UOpenGLRenderDevice::Flush);
 
 	// Reset all OpenGL devices prior to Texture pool Flush
-	for ( INT i=0; i<FOpenGLBase::Instances.Num(); i++)
-	{
-		FOpenGLBase* GL = FOpenGLBase::Instances(i);
-		if ( GL && GL->MakeCurrent(GL->Window) )
-			GL->Reset();
-	}
+	for ( FOpenGLBase::TContextIterator iGL; iGL; ++iGL)
+		iGL->Reset();
 
-	// Make our context current again
-	if ( GL && (FOpenGLBase::ActiveInstance != GL) )
-		GL->MakeCurrent(GL->Window);
-
-	// If we cannot make our context current, use any other context to destroy global resources
+	// If we couldn't make our context current, use any other context to destroy global resources
 	for ( INT i=0; !FOpenGLBase::CurrentContext && i<FOpenGLBase::Instances.Num(); i++)
 	{
 		FOpenGLBase* GL = FOpenGLBase::Instances(i);

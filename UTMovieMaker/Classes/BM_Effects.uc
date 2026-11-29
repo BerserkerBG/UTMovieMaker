@@ -1,14 +1,15 @@
 //=============================================================================
 // BM_Effects: one tab effect at a time. Switching one of X-Ray, Alpha Matte,
-// Depth, Wireframe or Echo Repeater on (its Enable box or its toggle key)
-// switches the other four off.
+// Depth, Wireframe, Echo Repeater or Clean Plate on (its Enable box or its
+// toggle key) switches the others off.
 // In a take with an effect pass ticked, the passes decide what each picture
 // shows and the tabs' Enable boxes are not looked at; with only Main Pass, a
 // take records the one effect that is on.
 //=============================================================================
 class BM_Effects extends Object;
 
-// Which: 0 X-Ray, 1 Alpha Matte, 2 Depth, 3 Wireframe, 4 Echo Repeater.
+// Which: 0 X-Ray, 1 Alpha Matte, 2 Depth, 3 Wireframe, 4 Echo Repeater,
+// 5 Clean Plate.
 // The others are switched off and saved.
 static function OnlyThis(int Which)
 {
@@ -37,6 +38,11 @@ static function OnlyThis(int Which)
 		class'BM_RepeaterSettings'.default.bEnabled = false;
 		class'BM_RepeaterSettings'.static.StaticSaveConfig();
 	}
+	if (Which != 5 && class'BM_CleanSettings'.default.bEnabled)
+	{
+		class'BM_CleanSettings'.default.bEnabled = false;
+		class'BM_CleanSettings'.static.StaticSaveConfig();
+	}
 }
 
 // If several are on (an ini edited by hand), only the first stays on.
@@ -52,6 +58,8 @@ static function Tidy()
 		OnlyThis(3);
 	else if (class'BM_RepeaterSettings'.default.bEnabled)
 		OnlyThis(4);
+	else if (class'BM_CleanSettings'.default.bEnabled)
+		OnlyThis(5);
 }
 
 defaultproperties
