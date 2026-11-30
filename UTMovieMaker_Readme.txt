@@ -259,7 +259,8 @@ locked, with Change beside it: the game restarts and lets you pick the
 renderer.
 
  Picture
-  Antialiasing    Smooths jagged edges with MSAA. Off by default.
+  Antialiasing    Smooths jagged edges. MSAA = sharper, CMAA2 = faster but
+                  softer. Off by default.
   MSAA samples    With MSAA: the number of samples per pixel. Higher =
                   smoother edges, at the cost of performance.
   Supersampling   Renders at a higher resolution and scales down. Smoother
@@ -594,7 +595,7 @@ UTMovieMaker
 
 MMOpenGL - built on OldUnreal's OpenGL renderer for UT 469.
   Fernando "Higor" Velazquez (CacoFFF) - the 469 renderer: render paths,
-  texture upload, ARB shaders, geometry buffering.
+  texture upload, ARB shaders, geometry buffering, CMAA2.
   Chris Dohnal - UTGLR, the renderer it grew from.
   Daniel Vogel - the original UT OpenGL renderer.
   Further work: Smirftsch / OldUnreal, Stijn Volckaert, NitroGL, Leonhard

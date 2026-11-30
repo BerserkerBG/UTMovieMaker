@@ -127,7 +127,7 @@ and ultimately became the inspiration for UTMovieMaker.
 
 **MMOpenGL** is built on OldUnreal's OpenGL renderer for UT 469:
 - Fernando "Higor" Velazquez ([CacoFFF](https://github.com/CacoFFF)) - the 469 renderer: render paths,
-  texture upload, ARB shaders, geometry buffering.
+  texture upload, ARB shaders, geometry buffering, CMAA2.
 - Chris Dohnal - UTGLR, the renderer it grew from.
 - Daniel Vogel - the original UT OpenGL renderer.
 - Further work: Smirftsch / OldUnreal, Stijn Volckaert, NitroGL, Leonhard
