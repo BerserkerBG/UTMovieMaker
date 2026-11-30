@@ -5,30 +5,43 @@ every single frame, however long each one takes to render, at the frame
 rate and resolution you choose, so the footage is always perfectly smooth,
 even at settings your PC couldn't play in real time.
 
-- Frame-exact recordings from demos: record the same moment twice and get
-  the same frames.
-- Video (MP4 and more) or image sequences, with the game's sound recorded in
-  sync with every frame.
-- Any resolution, such as 4K on a 1440p screen, with HUD Lock keeping the HUD
-  at your screen's scale.
-- Motion blur, bloom, colour grading and custom skies.
-- Render passes for compositing: alpha matte, depth map and clean plate,
-  saved alongside the main picture and lined up frame for frame.
-- X-Ray, Wireframe and Echo Repeater effects, and demo smoothing for the
-  player who recorded the demo.
-- Live recording of the game as you play, and batch mode for recording a
-  list of demos unattended.
-
-UTMovieMaker comes with its own renderer, **MMOpenGL**, and audio driver,
-**MMOpenAL**. It needs both to work.
+- **Output:** supports a variety of video formats and containers: H.264,
+  H.265, AV1, ProRes 4444, DNxHR 444, FFV1, MagicYUV, UT Video and MPEG-4, in
+  MP4, MOV, MKV and AVI, or image sequences in PNG, QOI, JPG, TGA and BMP.
+- **Sound is perfectly synced:** the game's sound is recorded frame by frame
+  and mixed together with the footage.
+- **Frame-exact filming in demos:** record the same moment again and get
+  identical frames every time.
+- **Render passes for compositing:** record multiple passes
+  <ins>all at once</ins>, in a single playback, instead of replaying the demo
+  for each one - Alpha matte, Depth map and Clean plate.
+- **Cinematography:** real film-style motion blur that blends many pictures
+  across a camera shutter. Full colour grading, shown live as you adjust it.
+  Layered bloom with up to three layers of glow.
+- **Demo tools:** film at any resolution, rendered natively at that size
+  rather than upscaled from your screen, so you can film true 4K on a 1080p
+  monitor. Smooth out the jittery view of the player who recorded the demo
+  with a custom demo smoother. Supports creative in-game effects such as
+  X-Ray, Wireframe and Echoes.
+- **Live recording:** record your games live as you play, encoded on your
+  graphics card so the game keeps running smoothly.
+- **Batch mode:** record a whole list of demos unattended, one after another.
+  Each recording can start and stop at a set moment.
+- **Custom renderer (MMOpenGL):** improved visuals, exposure and contrast,
+  colour correction adjustments, advanced bloom system, pawn brightness
+  control, high mesh detail, smooth frame limiter. Built on OldUnreal's
+  OpenGL renderer.
+- **Custom audio driver (MMOpenAL):** richer sound, 3D headphone audio,
+  improved directional sounds, true stereo music and many more sound
+  adjustments and improvements. Built on OldUnreal's OpenAL driver.
 
 ## Requirements
 
-- Unreal Tournament with **OldUnreal's patch 469f or newer, 64-bit version**
-  (Windows x64 or Linux x64).
-  469f is the first patch with a 64-bit Windows build; any later patch works
-  too. 32-bit Unreal Tournament cannot load MMOpenGL and MMOpenAL.
-- Get the patch from [OldUnreal](https://github.com/OldUnreal/UnrealTournamentPatches/releases).
+Unreal Tournament with **OldUnreal's patch 469f or newer, 64-bit version**
+(Windows x64 or Linux x64), from
+[OldUnreal's patch releases](https://github.com/OldUnreal/UnrealTournamentPatches/releases).
+469f is the first patch with a 64-bit Windows build; 32-bit Unreal Tournament
+cannot load MMOpenGL and MMOpenAL.
 
 ## Install
 
@@ -39,15 +52,15 @@ UTMovieMaker comes with its own renderer, **MMOpenGL**, and audio driver,
    **MMOpenAL** as the audio driver, then restart the game.
 4. Open UTMovieMaker from the **Mod** menu.
 
-The full guide is in [UTMovieMaker_Readme.txt](UTMovieMaker_Readme.txt): every
-tab and setting. The renderer and the audio driver have their own:
-[MMOpenGL](MMOpenGL/README.txt) and [MMOpenAL](MMOpenAL/README.txt).
+UTMovieMaker comes with its own renderer and audio driver. Please make sure
+your client has both of them running in order for UTMovieMaker to work.
+
+The full UTMovieMaker guide is in [UTMovieMaker_Readme.txt](UTMovieMaker_Readme.txt).
 
 ## Batch mode and scripting
 
-Batch mode records a list of demos one after another with nobody at the
-PC: set up the jobs in `System/UTMovieMakerBatch.ini`, start UT, and read
-the results in the log. How to write the file is in the readme's
+Batch mode records a list of demos unattended: set up the jobs in
+`System/UTMovieMakerBatch.ini`, start UT, and read the results in the log. How to write the file is in the readme's
 [Batch mode](UTMovieMaker_Readme.txt) section.
 
 A job can run console commands before it records, for example to change a
@@ -61,54 +74,13 @@ listed in [MMOpenGL/REVIEW.txt](MMOpenGL/REVIEW.txt) and
 
 ## Building from source
 
-**UTMovieMaker (UnrealScript)**
-
-1. Copy the `UTMovieMaker` folder into your `UnrealTournament` folder, and
-   its `UTMovieMaker.int` into `System`.
-2. In `System/UnrealTournament.ini`, under `[Editor.EditorEngine]`, add
-   `EditPackages=UTMovieMaker` after the udemo line.
-3. Delete `System/UTMovieMaker.u` if it exists, and run `ucc make` from the
-   `System` folder.
-
-**MMOpenGL and MMOpenAL (C++)**
-
-Both are built against the
-[OldUnreal 469 SDK](https://github.com/OldUnreal/UnrealTournamentPatches).
-How to build each one for Windows and Linux, and with which compilers, is in
-[MMOpenGL/DEVELOPERS.md](MMOpenGL/DEVELOPERS.md) and
-[MMOpenAL/DEVELOPERS.md](MMOpenAL/DEVELOPERS.md). The build scripts are in
-each one's `build` folder.
-
-The video formats use FFmpeg, loaded at run time. Its source, licence and
-build notes are in [MMOpenGL/ThirdParty/FFmpeg](MMOpenGL/ThirdParty/FFmpeg).
-
-**Release builds**
-
-Every release is built by GitHub Actions from the tagged source
-([.github/workflows/release.yml](.github/workflows/release.yml)): the
-Windows files are cross-compiled on Ubuntu 24.04, the Linux files are built
-on Ubuntu 22.04 with GCC 12, and UTMovieMaker.u is compiled by the patch's
-own UCC. The scripts are in [ci](ci), and every download they use (the
-OldUnreal patch and SDK, the libraries' sources, the compilers' Windows
-headers) is pinned to a hash or commit in [ci/inputs.sh](ci/inputs.sh).
-Each release names the commit and the run that built it, and lists the
-zips' SHA-256 hashes.
-
-The same scripts build everything on any Ubuntu machine:
-
-    bash ci/build_windows.sh out/windows
-    bash ci/build_linux.sh out/linux
-    bash ci/build_u.sh out/u
-    bash ci/package.sh $(bash ci/version.sh) out/windows out/linux out/u dist
-
-The packages each script needs are listed at its top.
+How to build the mod, the renderer and the audio driver, and how releases
+are built, is in [BUILDING.md](BUILDING.md).
 
 ## Licence
 
-- UTMovieMaker's UnrealScript and the MMOpenGL/MMOpenAL source written for
-  this project: all rights reserved, by Berserker. You are welcome to
-  download, use and build UTMovieMaker; ask before reusing its code
-  elsewhere.
+- The UTMovieMaker UnrealScript mod is public domain
+  ([Unlicense](UTMovieMaker/LICENSE)).
 - MMOpenGL is built from the OpenGL renderer in OldUnreal's 469 SDK (UTGLR,
   by Chris Dohnal, on Epic's OpenGL renderer), and MMOpenAL from its OpenAL
   audio driver (ALAudio). Epic's files are licensed for personal,
@@ -126,8 +98,7 @@ modifications in MMOpenGL and MMOpenAL.
 and ultimately became the inspiration for UTMovieMaker.
 
 **MMOpenGL** is built on OldUnreal's OpenGL renderer for UT 469:
-- Fernando "Higor" Velazquez ([CacoFFF](https://github.com/CacoFFF)) - the 469 renderer: render paths,
-  texture upload, ARB shaders, geometry buffering, CMAA2.
+- Fernando "Higor" Velazquez ([CacoFFF](https://github.com/CacoFFF)) - the 469 OpenGL renderer.
 - Chris Dohnal - UTGLR, the renderer it grew from.
 - Daniel Vogel - the original UT OpenGL renderer.
 - Further work: Smirftsch / OldUnreal, Stijn Volckaert, NitroGL, Leonhard
