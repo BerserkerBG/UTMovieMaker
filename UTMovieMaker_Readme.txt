@@ -18,25 +18,16 @@ Requirements
 ------------
 Unreal Tournament with OldUnreal's patch 469f or newer, 64-bit version
 (Windows x64 or Linux x64). 469f is the first patch with a 64-bit Windows
-build; any later patch works too. 32-bit Unreal Tournament cannot load
-MMOpenGL and MMOpenAL.
+build; 32-bit Unreal Tournament cannot load MMOpenGL and MMOpenAL.
 
 
 Install
 -------
-1. Extract all files in your UnrealTournament/System folder, the MMOpenGL
-   folder with them: UTMovieMaker.u, the MMOpenGL renderer and the
-   MMOpenAL audio driver. Each download is for one system, Windows or
-   Linux.
+1. Extract all files in your UnrealTournament/System folder, including
+   the MMOpenGL folder.
 2. Start the game. In Preferences, select MMOpenGL as the renderer and
    MMOpenAL as the audio driver, then restart the game.
-3. The window is in the Mod menu.
-Building UTMovieMaker yourself, from the source download: copy its
-UTMovieMaker folder into the UnrealTournament folder and UTMovieMaker.int
-from it into System, add EditPackages=UTMovieMaker after the udemo line in
-[Editor.EditorEngine] of System\UnrealTournament.ini, delete
-System\UTMovieMaker.u and run "ucc make" from the System folder.
-MMOpenGL and MMOpenAL: see their readmes.
+3. Open UTMovieMaker from the Mod menu.
 
 
 Quick guide
@@ -538,8 +529,7 @@ your recording isn't interrupted. Seeking back is safe.
 
 Batch mode
 ----------
-Records a list of demos one after another, unattended: from a script, or
-on a machine with no graphics card (using a software OpenGL such as Mesa).
+Records a list of demos one after another, unattended, from a script.
 Batch mode is set up in a file instead of the UTMovieMaker window, and its
 results are written to the log. Everything else - format, frame rate,
 passes, effects - comes from your saved UTMovieMaker settings, so set those
@@ -607,6 +597,6 @@ MMOpenAL - built on OldUnreal's ALAudio.
 Unreal Tournament by Epic Games. The 469 patch and SDK by OldUnreal.
 
 Third-party: FFmpeg (video files, LGPL 2.1 or later), OpenAL Soft (sound,
-as shipped with UT 469), Ogg/Vorbis (Xiph.org), fpng, QOI, stb_image and
-tinyexr (image saving and sky images), GLM, nv-codec-headers and the AMF
-headers (maths, NVIDIA and AMD video encoding).
+as shipped with UT 469), Ogg/Vorbis (Xiph.org), KissFFT, fpng, QOI,
+stb_image and tinyexr (image saving and sky images), GLM, nv-codec-headers
+and the AMF headers (maths, NVIDIA and AMD video encoding).
