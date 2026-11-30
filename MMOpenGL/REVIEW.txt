@@ -1,4 +1,4 @@
-MMOpenGL - for reviewers
+MMOpenGL - review
 ========================
 
 What MMOpenGL does in a net game, every console command it answers, and
