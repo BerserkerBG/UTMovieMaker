@@ -865,12 +865,27 @@ inline void FFragmentShaderWriter::WriteBaseTexture(FCharWriter& Out)
 	{
 		// MMOpenGL: HUD lock, text - the bilinear alpha read as the letter's
 		// outline: the edge where it crosses 0.5, anti-aliased over one
-		// screen pixel; colour un-premultiplied and premultiplied again by
-		// the new cover (the draw blends as PF_Highlighted)
+		// screen pixel. A stroke one texel thin never reaches 0.5 between
+		// texels and would break up, so the cover is at least the alpha
+		// sampled sharp-bilinear (each texel a flat square, as Crisp): every
+		// texel of the letter shows. Colour un-premultiplied and
+		// premultiplied again by the new cover (the draw blends as
+		// PF_Highlighted)
 		Out << "    vec4 BaseColor = texture(Texture0, FragTexCoords0, LodBias);" END_LINE
 		       "    float EdgeA = BaseColor.a;" END_LINE
 		       "    float EdgeW = max(fwidth(EdgeA), 1e-4) * 0.5;" END_LINE
 		       "    float EdgeCover = smoothstep(0.5 - EdgeW, 0.5 + EdgeW, EdgeA);" END_LINE
+		       "    vec2 TexelSize = vec2(textureSize(Texture0, 0).xy);" END_LINE
+		       "    vec2 TexelPx = FragTexCoords0.xy * TexelSize;" END_LINE
+		       "    vec2 TexelSeam = floor(TexelPx + 0.5);" END_LINE
+		       "    TexelPx = TexelSeam + clamp((TexelPx - TexelSeam) / max(fwidth(TexelPx), vec2(1e-5)), -0.5, 0.5);" END_LINE
+		       "    vec4 TexelColor = texture(Texture0, vec3(TexelPx / TexelSize, FragTexCoords0.z), LodBias);" END_LINE
+		       "    if ( TexelColor.a > EdgeCover )" END_LINE
+		       "    {" END_LINE
+		       "        EdgeCover = TexelColor.a;" END_LINE
+		       "        EdgeA = TexelColor.a;" END_LINE
+		       "        BaseColor.rgb = TexelColor.rgb;" END_LINE
+		       "    }" END_LINE
 		       "    BaseColor.rgb = clamp(BaseColor.rgb / max(EdgeA, 1e-3), 0.0, 1.0) * EdgeCover;" END_LINE
 		       "    BaseColor.a = EdgeCover;" END_LINE;
 	}

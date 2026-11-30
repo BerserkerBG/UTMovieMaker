@@ -43,7 +43,7 @@ void FGL::FPalettePool::Flush()
 	FMemMark Mark(GMem);
 
 	// Unbind this slot from all contexts
-	// While it is shared with CMAA2 indirect buffer, it's better to be safe than sorry.
+	// (unbound everywhere first, to be safe)
 	for ( FOpenGLBase::TContextIterator iGL; iGL; ++iGL)
 		iGL->BindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0);
 

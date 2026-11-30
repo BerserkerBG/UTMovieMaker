@@ -273,7 +273,6 @@ void UOpenGLRenderDevice::StaticConstructor() {
 	new(AntiAliasingModeEnum->Names) FName(TEXT("Disabled"));
 	new(AntiAliasingModeEnum->Names) FName(TEXT("MSAA"));
 	new(AntiAliasingModeEnum->Names) FName(TEXT("CMAA_Intel"));
-	new(AntiAliasingModeEnum->Names) FName(TEXT("CMAA2"));
 	new(GetClass(), TEXT("AntiAliasingMode"), RF_Public) UByteProperty(CPP_PROPERTY(AntiAliasingMode), TEXT("Options"), CPF_Config, AntiAliasingModeEnum);
 
 	// MMOpenGL: defaults (full detail, coronas on;

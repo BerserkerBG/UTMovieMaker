@@ -1,4 +1,4 @@
-UTMovieMaker v098
+UTMovieMaker v099
 =================
 
 UTMovieMaker is made for filming high-quality footage from Unreal
@@ -259,8 +259,7 @@ locked, with Change beside it: the game restarts and lets you pick the
 renderer.
 
  Picture
-  Antialiasing    Smooths jagged edges. MSAA = sharper, CMAA2 = faster but
-                  softer. Off by default.
+  Antialiasing    Smooths jagged edges with MSAA. Off by default.
   MSAA samples    With MSAA: the number of samples per pixel. Higher =
                   smoother edges, at the cost of performance.
   Supersampling   Renders at a higher resolution and scales down. Smoother
@@ -583,3 +582,31 @@ up in the window first.
 bRun goes back to False as soon as the jobs start, so the next time UT
 starts it is an ordinary start; set it to True again for the next batch.
 UTMovieMaker has to start with UT, as it does from its Mod menu entry.
+
+
+Credits
+-------
+UTMovieMaker
+  Berserker - vibecoded mod, and the movie-making modifications in
+  MMOpenGL and MMOpenAL.
+  Xclusive - UdemoMR, a proof of concept that recorded demos frame by frame
+  and ultimately became the inspiration for UTMovieMaker.
+
+MMOpenGL - built on OldUnreal's OpenGL renderer for UT 469.
+  Fernando "Higor" Velazquez (CacoFFF) - the 469 renderer: render paths,
+  texture upload, ARB shaders, geometry buffering.
+  Chris Dohnal - UTGLR, the renderer it grew from.
+  Daniel Vogel - the original UT OpenGL renderer.
+  Further work: Smirftsch / OldUnreal, Stijn Volckaert, NitroGL, Leonhard
+  Gruenschloss.
+
+MMOpenAL - built on OldUnreal's ALAudio.
+  Jochen "Smirftsch" Gornitz, Sebastian "Hanfling" Kaufel, Fernando "Higor"
+  Velazquez, Joseph I. Valenzuela.
+
+Unreal Tournament by Epic Games. The 469 patch and SDK by OldUnreal.
+
+Third-party: FFmpeg (video files, LGPL 2.1 or later), OpenAL Soft (sound,
+as shipped with UT 469), Ogg/Vorbis (Xiph.org), fpng, QOI, stb_image and
+tinyexr (image saving and sky images), GLM, nv-codec-headers and the AMF
+headers (maths, NVIDIA and AMD video encoding).

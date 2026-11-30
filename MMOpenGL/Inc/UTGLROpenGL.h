@@ -408,7 +408,6 @@ enum EAntiAliasingMethod
 	AA_None,
 	AA_MSAA,
 	AA_CMAA_Intel,
-	AA_CMAA2,
 };
 
 //Color modes for framebuffers
@@ -1064,20 +1063,9 @@ class UOpenGLRenderDevice : public URenderDevice {
 		FOpenGLFBOAttachment_RenderBuffer ColorAttachment_MSAA[Buffers];
 		FOpenGLFBOAttachment_RenderBuffer DepthAttachment[Buffers];
 
-		struct FCMAA2
-		{
-			UBOOL Initialized; // TODO
-
-			FOpenGLTexture        Color[Buffers];
-			FOpenGLTexture        Edges[Buffers];
-			FOpenGLBuffer         Candidates[Buffers];
-			FOpenGLBufferIndirect Indirect[Buffers];
-		} CMAA2;
-
 		bool IsActive()                { return DepthAttachment[0].IsValid(); }
 		bool IsPresentingToSwapchain() { return RenderTarget_Swapchain[0].IsValid(); }
 		bool IsMSAA()                  { return RenderTarget_MSAA[0].IsValid(); }
-		bool IsCMAA2()                 { return CMAA2.Edges[0].Texture != 0; } // TODO: Initialized
 	} Offscreen;
 
 	bool UpdateMainFramebuffer();
@@ -1086,9 +1074,6 @@ class UOpenGLRenderDevice : public URenderDevice {
 	void BlitMainFramebuffer();
 	void CopyFramebuffer( GLuint Source, GLuint Target, GLint Width, GLint Height, bool InvalidateSrc);
 
-	static bool CMAA2_Init   ( FOffscreen& InOffscreen );
-	static void CMAA2_Run    ( FOffscreen& InOffscreen );
-	static void CMAA2_Destroy( FOffscreen& InOffscreen );
 
 
 	//

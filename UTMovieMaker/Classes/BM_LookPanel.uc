@@ -28,7 +28,7 @@ class BM_LookPanel extends BM_Kit
 
 var UWindowSmallButton BDefaults;
 // The renderer's settings outside the grade, read now and then: AntiAliasingMode
-// as the list has it (0 off, 1 MSAA, 2 CMAA2), its MSAA samples (2-16), the
+// as the list has it (0 off, 1 MSAA), its MSAA samples (2-16), the
 // supersampling (SSAAFactor, 1 off or 2-4), GammaMode (0 OpenGL,
 // 1 Balanced, 2 Competitive), MeshDetail, PawnBrightness, ScreenFlashes.
 var int AAMode, AASamples, SSAAFactor, GammaPick, MeshDetail;
@@ -74,8 +74,8 @@ function Created()
 
 	AddDriverNote("GameRenderDevice", Dev, "MMOpenGL renderer", "-changevideo");
 	AddHead("Picture");
-	AddPick(3, "Antialiasing", "Off|MSAA|CMAA2",
-		"Smooths jagged edges. MSAA = sharper, CMAA2 = faster but softer.");
+	AddPick(3, "Antialiasing", "Off|MSAA",
+		"Smooths jagged edges.");
 	AddPick(4, "MSAA samples", "2|4|8|16",
 		"With MSAA: the number of samples per pixel. Higher = smoother edges, at the cost of performance.");
 	PickW[NumPicks - 1] = 60;
@@ -449,8 +449,6 @@ function ReadPicture()
 	M = GetDev("AntiAliasingMode");
 	if (M ~= "MSAA")
 		AAMode = 1;
-	else if (M ~= "CMAA2" || M ~= "CMAA_Intel")
-		AAMode = 2;
 	else
 		AAMode = 0;
 	AASamples = Clamp(int(GetDev("NumAASamples")), 2, 16);
@@ -544,12 +542,11 @@ function PutPick(int Id, int V)
 	}
 	else if (Id == 3)
 	{
-		AAMode = Clamp(V, 0, 2);
+		AAMode = Clamp(V, 0, 1);
 		switch (AAMode)
 		{
 			case 0: SetDev("AntiAliasingMode", "Disabled"); break;
 			case 1: SetDev("AntiAliasingMode", "MSAA"); break;
-			case 2: SetDev("AntiAliasingMode", "CMAA2"); break;
 		}
 	}
 	else if (Id == 4)

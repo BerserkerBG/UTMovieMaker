@@ -493,7 +493,7 @@ function PaintCredits(Canvas C)
 	Gap();
 	Section(C, "MMOpenGL");
 	Say(C, "Built on OldUnreal's OpenGL renderer for UT 469.");
-	BoldCombo(C, "Fernando \"Higor\" Velazquez (CacoFFF)", "the 469 renderer: render paths, texture upload, ARB shaders, geometry buffering, CMAA2.");
+	BoldCombo(C, "Fernando \"Higor\" Velazquez (CacoFFF)", "the 469 renderer: render paths, texture upload, ARB shaders, geometry buffering.");
 	BoldCombo(C, "Chris Dohnal", "UTGLR, the renderer it grew from.");
 	BoldCombo(C, "Daniel Vogel", "the original UT OpenGL renderer.");
 	Combo(C, "Further work", "Smirftsch / OldUnreal, Stijn Volckaert, NitroGL, Leonhard Gruenschloss.");

@@ -504,48 +504,21 @@ public:
 		struct FShaders
 		{
 			GLuint PaletteTextureUpdate;
-			GLuint CMAA2_ResetCandidates;
-			GLuint CMAA2_EdgeDetect;
-			GLuint CMAA2_FinalizeIndirect;
-			GLuint CMAA2_ProcessCandidates[3];
 		} Shaders;
 		struct FPrograms
 		{
 			GLuint PaletteTextureUpdate;
-			GLuint CMAA2_ResetCandidates;
-			GLuint CMAA2_EdgeDetect;
-			GLuint CMAA2_FinalizeIndirect;
-			GLuint CMAA2_ProcessCandidates[3];
 		} Programs;
 		struct FBuffers
 		{
 			GLuint PaletteTextureUpdate;
 		} Buffers;
 
-		bool SupportsCMAA2( GLenum FramebufferFormat );
 	} Compute;
-
-	// Function definitions
-	static struct FCMAA2_GLSL
-	{
-		static const char* RGBToLumaForEdges;
-		static const char* UnpackEdgesFlt;
-		static const char* CollectBlendZs;
-		static const char* ProcessBlendZs;
-		static const char* DetectZsHorizontal;
-		static const char* FindZLineLengths;
-		static const char* DetectComplexShapes;
-		static const char* ComputeSimpleShapeBlendValues;
-		static const char* BlendSimpleShape;
-	} CMAA2_GLSL;
 
 	static void InitCompute();
 	static void ExitCompute();
 	void SetComputePaletteTextureUpdate( GLuint Image, GLuint Layer, GLuint TexBuffer, GLuint PalBuffer, GLsizei PalOffset, bool Masked );
-	void SetComputeCMAA2_ResetCandidates( GLuint CandidatesBuffer );
-	void SetComputeCMAA2_EdgeDetect( const FOpenGLTexture& InputTexture, GLuint OutputImage, GLuint CandidatesBuffer );
-	void SetComputeCMAA2_FinalizeIndirect( GLuint CandidatesBuffer, GLuint IndirectBuffer );
-	void SetComputeCMAA2_ProcessCandidates( const FOpenGLTexture& InputColor, const FOpenGLTexture& InputEdges, GLuint CandidatesBuffer, GLuint OutputColorImage );
 
 	// Iterates through all contexts and activates them
 	// Then restores the initial context

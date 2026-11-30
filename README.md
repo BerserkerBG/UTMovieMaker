@@ -119,15 +119,15 @@ The packages each script needs are listed at its top.
 
 ## Credits
 
-**UTMovieMaker:** Berserker - the mod, and the movie-making modifications in
-MMOpenGL and MMOpenAL.
+**UTMovieMaker:** Berserker - vibecoded mod, and the movie-making
+modifications in MMOpenGL and MMOpenAL.
 
 **Xclusive** - UdemoMR, a proof of concept that recorded demos frame by frame
 and ultimately became the inspiration for UTMovieMaker.
 
 **MMOpenGL** is built on OldUnreal's OpenGL renderer for UT 469:
-- Fernando "Higor" Velazquez (CacoFFF) - the 469 renderer: render paths,
-  texture upload, ARB shaders, geometry buffering, CMAA2.
+- Fernando "Higor" Velazquez ([CacoFFF](https://github.com/CacoFFF)) - the 469 renderer: render paths,
+  texture upload, ARB shaders, geometry buffering.
 - Chris Dohnal - UTGLR, the renderer it grew from.
 - Daniel Vogel - the original UT OpenGL renderer.
 - Further work: Smirftsch / OldUnreal, Stijn Volckaert, NitroGL, Leonhard
@@ -137,7 +137,7 @@ and ultimately became the inspiration for UTMovieMaker.
 Sebastian "Hanfling" Kaufel, Fernando "Higor" Velazquez and Joseph I.
 Valenzuela.
 
-**Unreal Tournament** by Epic Games. The 469 patch and SDK by OldUnreal.
+**Unreal Tournament** by Epic Games. The 469 patch and SDK by [OldUnreal](https://github.com/OldUnreal).
 
 **Third-party:** FFmpeg (video files), OpenAL Soft (sound, as shipped with
 UT 469), Ogg/Vorbis (Xiph.org), KissFFT, fpng, QOI, stb_image and tinyexr

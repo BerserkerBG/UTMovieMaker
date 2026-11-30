@@ -174,12 +174,11 @@ bool UOpenGLRenderDevice::UpdateMainFramebuffer()
 	bool bSupported = true;
 	if      ( AntiAliasingMode == AA_MSAA )       bSupported = !!FOpenGLBase::SupportsFramebufferMultisampling;
 	else if ( AntiAliasingMode == AA_CMAA_Intel ) bSupported = !!FOpenGLBase::SupportsIntelCMAA;
-	else if ( AntiAliasingMode == AA_CMAA2 )      bSupported = FOpenGLBase::Compute.SupportsCMAA2(BPC_to_InternalFormat[FramebufferBpc]);
 	if ( !bSupported )
 		AntiAliasingMode = AA_None;
 	// MMOpenGL: supersampling is a setting of its own (SSAAFactor 2-4; 1 is
 	// off), with any antialiasing mode: the scene is drawn that many times
-	// bigger each way - multisampled with MSAA, filtered with CMAA2 - and
+	// bigger each way - multisampled with MSAA - and
 	// shrunk when shown. 3 and 4 on the GL3 path, whose blit averages them;
 	// reduced if the texture would be too large.
 	INT SSAAScale = (GetContextType() == CONTEXTTYPE_GL3) ? Clamp(SSAAFactor, 2, 4) : 2;
@@ -190,7 +189,6 @@ bool UOpenGLRenderDevice::UpdateMainFramebuffer()
 	bool MSAA;               // MSAA requested
 	INT  Samples;            // MSAA samples requested
 	bool CMAA_Intel;         // CMAA via intel extension
-	bool CMAA2;              // CMAA2 via compute shaders
 	bool SSAA;               // SSAA 2x requested
 	bool NeedSwapchain;      // Swapchain render target needed
 	bool NeedOffscreen;      // Offscreen render target needed
@@ -204,9 +202,8 @@ bool UOpenGLRenderDevice::UpdateMainFramebuffer()
 	MSAA              = (AntiAliasingMode == AA_MSAA) && (NumAASamples > 1);
 	Samples           = MSAA ? Min(NumAASamples, FOpenGLBase::MaxFramebufferSamples) : 1;
 	CMAA_Intel        = (AntiAliasingMode == AA_CMAA_Intel);
-	CMAA2             = (AntiAliasingMode == AA_CMAA2);
 	SSAA              = bSSAAOn;
-	NeedOffscreen     = CMAA_Intel || CMAA2 || SSAA || (ColorCorrectionMode == CC_UseFramebuffer) || NeedScalingPresent;
+	NeedOffscreen     = CMAA_Intel || SSAA || (ColorCorrectionMode == CC_UseFramebuffer) || NeedScalingPresent;
 	NeedOffscreenMSAA = MSAA && (NeedOffscreen || NeedSwapchain);
 
 	ERenderTarget NewRenderTarget =
@@ -246,12 +243,6 @@ bool UOpenGLRenderDevice::UpdateMainFramebuffer()
 		}
 	}
 
-	if ( Offscreen.IsCMAA2() && !CMAA2 )
-	{
-		GL_DEV_debugf(NAME_DevGraphics, TEXT("OpenGL: clearing CMAA2 (1)"));
-		CMAA2_Destroy(Offscreen);
-	}
-
 	INT   Width            = RequestedFramebufferWidth;
 	INT   Height           = RequestedFramebufferHeight;
 	INT   Scale            = SSAA ? SSAAScale : 1;
@@ -261,10 +252,9 @@ bool UOpenGLRenderDevice::UpdateMainFramebuffer()
 	bool  ResetAttachmentsMSAA      = ResetAttachments || (Offscreen.Samples != Samples);
 	bool  ResetAttachmentsSwapchain = ResetAttachments;
 	bool  ResetDepthBuffer          = ResetAttachments || ResetAttachmentsMSAA || ResetAttachmentsSwapchain || (NewRenderTarget != PrimaryRenderTarget);
-	bool  ResetCMAA2                = CMAA2 && (ResetAttachments || !Offscreen.IsCMAA2());
 
 	// Nothing needs to be reset
-	if ( !ResetAttachments && !ResetAttachmentsMSAA && !ResetAttachmentsSwapchain && !ResetDepthBuffer && !ResetCMAA2 )
+	if ( !ResetAttachments && !ResetAttachmentsMSAA && !ResetAttachmentsSwapchain && !ResetDepthBuffer )
 		return true;
 
 	// Destruction pass 2:
@@ -295,11 +285,6 @@ bool UOpenGLRenderDevice::UpdateMainFramebuffer()
 			if ( RenderTargets[i].IsValid() )
 				RenderTargets[i].SetAttachment(MMDepthSlot(), nullptr);
 		GL_DEV_CHECK(!Offscreen.DepthAttachment[0].IsValid());
-	}
-	if ( ResetCMAA2 && Offscreen.IsCMAA2() )
-	{
-		GL_DEV_debugf(NAME_DevGraphics, TEXT("OpenGL: clearing CMAA2 (2)"));
-		CMAA2_Destroy(Offscreen);
 	}
 
 	// Dangerous on Swapchain mode
@@ -409,9 +394,6 @@ bool UOpenGLRenderDevice::UpdateMainFramebuffer()
 			Width, Height, NumBpc,
 			(Samples > 1) ? *FString::Printf(TEXT("true (%i)"),Samples) : TEXT("false"));
 
-	// Do CMAA2 initilization
-	if ( NeedOffscreen && CMAA2 && !Offscreen.IsCMAA2() )
-		CMAA2_Init(Offscreen);
 	GL_ERROR_ASSERT
 
 	return true;
@@ -444,7 +426,6 @@ void UOpenGLRenderDevice::DestroyMainFramebuffer()
 {
 	guard(UOpenGLRenderDevice::DestroyMainFramebuffer);
 	GL_DEV_debugf(NAME_Init, TEXT("OpenGL: Destroying framebuffers [mode=%i]"), PrimaryRenderTarget);
-	CMAA2_Destroy(Offscreen);
 	PrimaryRenderTarget = RENDERTARGET_System;
 	MainFramebuffer_Locked = 0;
 	Offscreen.RenderTargetScale = 1;
@@ -513,10 +494,6 @@ void UOpenGLRenderDevice::BlitMainFramebuffer()
 		FOpenGLBase::glInvalidateFramebuffer( GL_FRAMEBUFFER_EXT, ARRAY_COUNT(Attachments), Attachments);
 	}
 
-	// Handle CMAA2
-	bool CMAA2 = Offscreen.CMAA2.Edges[i].Texture; // Not ideal
-	if ( CMAA2 )
-		CMAA2_Run(Offscreen);
 
 	// Handle MSAA - includes invalidation of MSAA color buffer
 	bool MSAA = Offscreen.RenderTarget_MSAA[i].IsValid();
