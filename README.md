@@ -5,6 +5,10 @@ every single frame, however long each one takes to render, at the frame
 rate and resolution you choose, so the footage is always perfectly smooth,
 even at settings your PC couldn't play in real time.
 
+<p align="center">
+  <img src="docs/UTMovieMaker.png" alt="The UTMovieMaker window" width="450">
+</p>
+
 - **Output:** supports a variety of video formats and containers: H.264,
   H.265, AV1, ProRes 4444, DNxHR 444, FFV1, MagicYUV, UT Video and MPEG-4, in
   MP4, MOV, MKV and AVI, or image sequences in PNG, QOI, JPG, TGA and BMP.
