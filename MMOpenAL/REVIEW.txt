@@ -1,4 +1,4 @@
-MMOpenAL - for reviewers
+MMOpenAL - review
 ========================
 
 What MMOpenAL does in a net game, every console command it answers, and
