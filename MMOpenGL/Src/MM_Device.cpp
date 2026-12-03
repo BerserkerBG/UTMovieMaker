@@ -81,6 +81,9 @@ void UOpenGLRenderDevice::MMStaticConstructor()
 	// The view's flashes and zone colour (EndFlash).
 	SC_AddBoolConfigParam(1, TEXT("ScreenFlashes"), CPP_PROPERTY_LOCAL(ScreenFlashes), 0);
 	SC_AddBoolConfigParam(1, TEXT("DemoPauseMouse"), CPP_PROPERTY_LOCAL(DemoPauseMouse), 1);
+	// Presentation through DXGI (MM_Present.cpp), Windows only; the setting
+	// exists on Linux too so UTMovieMaker's settings are the same on both.
+	SC_AddBoolConfigParam(1, TEXT("DXGIPresent"), CPP_PROPERTY_LOCAL(DXGIPresent), 1);
 	// The notes (MM_Note.cpp): set by UTMovieMaker, not shown in the settings.
 	SC_AddBoolConfigParam(1, TEXT("NoteOn"), CPP_PROPERTY_LOCAL(NoteOn), 1);
 	SC_AddFloatConfigParam(TEXT("NoteScale"), CPP_PROPERTY_LOCAL(NoteScale), 0.75f);
@@ -374,6 +377,7 @@ void UOpenGLRenderDevice::MMLockFrame(BYTE* InHitData)
 {
 	// the demo lock: outside a demo nothing of the films' is on
 	MMWhere(Viewport);
+	MMPresentFrame();   // the present test, and which way frames reach the screen (MM_Time.cpp)
 	if ( !GMMInDemo )
 	{
 		GMMWire = 0;

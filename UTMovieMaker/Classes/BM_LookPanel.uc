@@ -31,10 +31,10 @@ var UWindowSmallButton BDefaults;
 // as the list has it (0 off, 1 MSAA, 2 CMAA2), its MSAA samples (2-16), the
 // supersampling (SSAAFactor, 1 off or 2-4), GammaMode (0 OpenGL,
 // 1 Balanced, 2 Competitive), MeshDetail, PawnBrightness, ScreenFlashes.
-var int AAMode, AASamples, SSAAFactor, GammaPick, MeshDetail;
+var int AAMode, AASamples, SSAAFactor, GammaPick, MeshDetail, QueuePick;
 var float PawnBright;
-var bool bFlashes, bCoronas, bPauseMouse, bDetail, bVolumetric, bNoStack, bAtlas;
-var UWindowCheckbox CbFlash, CbCorona, CbPauseMouse, CbDetail, CbVolumetric, CbNoStack, CbAtlas;
+var bool bFlashes, bCoronas, bPauseMouse, bDetail, bVolumetric, bNoStack, bAtlas, bDxgi;
+var UWindowCheckbox CbFlash, CbCorona, CbPauseMouse, CbDetail, CbVolumetric, CbNoStack, CbAtlas, CbDxgi;
 var float Cache[100];            // the renderer's values by their number (see Real), read now and then (see SyncMore)
 // Bloom layers: three glows stacked, each with its own settings; the rows
 // under the layer buttons show the chosen one's (Layer 0-2; LastLayer keeps
@@ -91,6 +91,12 @@ function Created()
 		"Makes players, bots and monsters brighter.");
 	CbAtlas = AddCheck("Lightmap atlas",
 		"Packs the level's lightmaps (its baked lighting) into a few large textures, which can improve performance.");
+	AddPick(8, "Max frames queued", "0 (Driver decides)|1 (Default)|2",
+		"How many frames the graphics card may have waiting. 1 prevents stutter when playing with an uncapped frame rate.");
+	// MMOpenGL reads it on Windows only; shown everywhere so the settings
+	// stay the same on both systems.
+	CbDxgi = AddCheck("DXGI presentation (Win)",
+		"Sends the game's frames to the screen through DirectX instead of OpenGL.");
 	CbDetail = AddCheck("Detail textures",
 		"Adds fine texture detail to surfaces seen up close.");
 	CbVolumetric = AddCheck("Volumetric lighting",
@@ -475,6 +481,7 @@ function ReadPicture()
 	else
 		GammaPick = 2;
 	MeshDetail = Clamp(int(GetDev("MeshDetail")), 0, 2);
+	QueuePick = Clamp(int(GetDev("MaxFramesQueued")), 0, 2);
 	if (!RowSliderBusy(70))
 		PawnBright = FClamp(float(GetDev("PawnBrightness")), 1.0, 3.0);
 	bFlashes = GetDev("ScreenFlashes") ~= "True";
@@ -483,6 +490,7 @@ function ReadPicture()
 	bAtlas = GetDev("UseLightmapAtlas") ~= "True";
 	bVolumetric = GetDev("VolumetricLighting") ~= "True";
 	bNoStack = GetDev("SpriteNoStack") ~= "True";
+	bDxgi = GetDev("DXGIPresent") ~= "True";
 	bPauseMouse = GetDev("DemoPauseMouse") ~= "True";
 }
 
@@ -527,6 +535,8 @@ function int GetPick(int Id)
 		return GammaPick;
 	if (Id == 9)
 		return MeshDetail;
+	if (Id == 8)
+		return QueuePick;
 	return 0;
 }
 
@@ -566,6 +576,11 @@ function PutPick(int Id, int V)
 	{
 		MeshDetail = Clamp(V, 0, 2);
 		SetDev("MeshDetail", string(MeshDetail));
+	}
+	else if (Id == 8)
+	{
+		QueuePick = Clamp(V, 0, 2);
+		SetDev("MaxFramesQueued", string(QueuePick));
 	}
 	else if (Id == 6)
 	{
@@ -615,6 +630,7 @@ function SyncMore()
 	SyncCheck(CbAtlas, bAtlas);
 	SyncCheck(CbVolumetric, bVolumetric);
 	SyncCheck(CbNoStack, bNoStack);
+	SyncCheck(CbDxgi, bDxgi);
 	SyncCheck(CbPauseMouse, bPauseMouse);
 	SyncCheck(CbSky, Cache[60] > 0.5);
 	if (!SkyBox.Typing() && SkyBox.GetValue() != SkyPath)
@@ -795,9 +811,12 @@ function Act(UWindowDialogControl C, byte E)
 		PutPick(5, 0);
 		PutPick(6, 2);
 		PutPick(9, 0);
+		PutPick(8, 1);
 		Put(70, 1.0);
 		bNoStack = false;
 		SetDev("SpriteNoStack", "False");
+		bDxgi = true;
+		SetDev("DXGIPresent", "True");
 		bFlashes = false;
 		SetDev("ScreenFlashes", "False");
 		bCoronas = true;
@@ -824,6 +843,13 @@ function Act(UWindowDialogControl C, byte E)
 	{
 		if (CbAtlas.bChecked != bAtlas)
 			SetAtlas(CbAtlas.bChecked);
+		Save();
+		return;
+	}
+	if (E == DE_Change && C == CbDxgi)
+	{
+		bDxgi = CbDxgi.bChecked;
+		SetDev("DXGIPresent", string(bDxgi));
 		Save();
 		return;
 	}
@@ -930,6 +956,9 @@ function float RowDefault(int Id)
 
 function int PickDefault(int Id)
 {
+	// (Max frames queued names its default in the list itself)
+	if (Id == 8)
+		return -1;
 	if (Id == 4)
 		return 1;
 	if (Id == 6)

@@ -158,7 +158,7 @@ function Spin(int Dir)
 // V with as many decimals as SpinStep needs.
 function string Fmt(float V)
 {
-	local int D, N;
+	local int D, N, P;
 	local string S, F;
 
 	if (SpinStep >= 1.0)
@@ -168,11 +168,14 @@ function string Fmt(float V)
 		D = 2;
 	if (SpinStep < 0.01)
 		D = 3;
-	N = int(Abs(V) * (10 ** D) + 0.5);
-	F = string(N % int(10 ** D));
+	P = int(10 ** D);
+	N = int(Abs(V) * P + 0.5);
+	// the decimals in whole numbers: UnrealScript's % is a float operator,
+	// and string() of a float has decimals of its own
+	F = string(N - (N / P) * P);
 	while (Len(F) < D)
 		F = "0" $ F;
-	S = string(N / int(10 ** D)) $ "." $ F;
+	S = string(N / P) $ "." $ F;
 	if (V < 0 && N != 0)
 		S = "-" $ S;
 	return S;

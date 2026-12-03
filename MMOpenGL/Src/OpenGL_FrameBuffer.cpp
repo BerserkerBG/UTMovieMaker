@@ -206,7 +206,7 @@ bool UOpenGLRenderDevice::UpdateMainFramebuffer()
 	CMAA_Intel        = (AntiAliasingMode == AA_CMAA_Intel);
 	CMAA2             = (AntiAliasingMode == AA_CMAA2);
 	SSAA              = bSSAAOn;
-	NeedOffscreen     = CMAA_Intel || CMAA2 || SSAA || (ColorCorrectionMode == CC_UseFramebuffer) || NeedScalingPresent;
+	NeedOffscreen     = CMAA_Intel || CMAA2 || SSAA || (ColorCorrectionMode == CC_UseFramebuffer) || NeedScalingPresent || MMPresentWanted();
 	NeedOffscreenMSAA = MSAA && (NeedOffscreen || NeedSwapchain);
 
 	ERenderTarget NewRenderTarget =
@@ -533,7 +533,7 @@ void UOpenGLRenderDevice::BlitMainFramebuffer()
 	// Render the texture into main screen
 	if ( Offscreen.RenderTarget[i].IsValid() )
 	{
-		FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, 0);
+		FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, GMMPresentFBO);
 
 		// Our physical window dimensions might differ from our internal
 		// resolution, so update the viewport for the present pass.

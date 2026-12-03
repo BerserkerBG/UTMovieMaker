@@ -1,4 +1,4 @@
-UTMovieMaker v099
+UTMovieMaker v100
 =================
 
 UTMovieMaker is made for filming high-quality footage from Unreal
@@ -268,6 +268,12 @@ renderer.
                   mapper lit it.
   Lightmap atlas  Packs the level's lightmaps (its baked lighting) into a
                   few large textures, which can improve performance (on).
+  Max frames queued  How many frames the graphics card may have waiting:
+                  0 (Driver decides), 1 (the default) or 2. 1 prevents
+                  stutter when playing with an uncapped frame rate.
+  DXGI presentation (Win)  Sends the game's frames to the screen through
+                  DirectX instead of OpenGL (on). Windows only. Adds a
+                  negligible amount of input lag.
   Detail textures Adds fine texture detail to surfaces seen up close (on).
   Volumetric lighting  Shows light beams and haze in the air, in levels
                   that have them (on).

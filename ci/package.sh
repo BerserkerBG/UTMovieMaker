@@ -31,8 +31,7 @@ zipdir() {  # zipdir <dir> <zip>
 rm -f "$DIST"/*.zip
 stage "$WORK/stage-win" "$WIN"; zipdir "$WORK/stage-win" "$DIST/UTMovieMaker-${V}_64bit_Windows.zip"
 stage "$WORK/stage-linux" "$LIN"; zipdir "$WORK/stage-linux" "$DIST/UTMovieMaker-${V}_64bit_Linux.zip"
-if git -C "$REPO" rev-parse --git-dir > /dev/null 2>&1; then
-  git -C "$REPO" archive --format=zip --prefix="UTMovieMaker-${V}_Source/" -o "$DIST/UTMovieMaker-${V}_Source.zip" HEAD
-fi
+# (the source: GitHub's own "Source code" downloads of the release, FFmpeg's
+# source included, from MMOpenGL/ThirdParty/FFmpeg)
 (cd "$DIST" && sha256sum *.zip)
 for z in "$DIST"/*_64bit_*.zip; do echo "--- $(basename "$z")"; unzip -l "$z" | tail -n +4 | head -n -2; done

@@ -1494,7 +1494,7 @@ void UOpenGLRenderDevice::BlitFramebuffer_GLSL3()
 
 	// Setup render target.
 	// This flushes the contents of the previous render target into texture memory unless invalidated
-	FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, 0); // TODO: DXGI Swapchains use a different render target
+	FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, GMMPresentFBO); // MMOpenGL: the window, or the DXGI stage
 
 	// MMOpenGL: MOVIERES renders into its own buffer, letterboxed here
 	const UBOOL ResCapture = MMResBlitPrepare();

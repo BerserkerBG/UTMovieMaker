@@ -75,6 +75,15 @@ extern UBOOL  GMMSpriteNow;         // SpriteNoStack at work: the world's transl
 extern UBOOL  GMMReadSkip;          // MOVIEREADBACK 0: frames are not read back as they are made (a take
                                     // whose motion blur adds them up on the graphics card; see MMCaptureFrame)
 
+// The framebuffer the final blits draw into as "the window": 0, or the stage
+// of DXGI presentation (MM_Present.cpp).
+extern GLuint GMMPresentFBO;
+UBOOL MMPresentDXGI();
+DOUBLE MMPresentWait();            // DXGI: the swap chain's frame-latency wait after the swap, seconds
+void  MMPresentStats(FOutputDevice& Ar);   // MOVIESTATS: the DXGI present's steps
+void  MMPresentStatsReset();
+extern DOUBLE GMMQueueLastWait;     // the frame-queue wait after the last swap, seconds
+
 // MOVIERES W H: the game renders at W x H into GMMResFBO; the window shows it
 // letterboxed. 0 0 is off.
 extern INT    GMMResW, GMMResH;

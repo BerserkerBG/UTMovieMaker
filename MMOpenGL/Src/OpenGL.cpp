@@ -219,6 +219,7 @@ void UOpenGLRenderDevice::StaticConstructor() {
 	SC_AddIntConfigParam(TEXT("SwapInterval"), CPP_PROPERTY_LOCAL(SwapInterval), 0);
 	// MMOpenGL: paced limiter, fps (0 off); replaces the game's FrameRateLimit while on.
 	SC_AddFloatConfigParam(TEXT("FrameLimit"), CPP_PROPERTY_LOCAL(FrameLimit), 0.0f);
+	SC_AddIntConfigParam(TEXT("MaxFramesQueued"), CPP_PROPERTY_LOCAL(MaxFramesQueued), 1);
 #endif
 	SC_AddBoolConfigParam(2,  TEXT("ShaderAlphaHUD"), CPP_PROPERTY_LOCAL(ShaderAlphaHUD), 1);
 	SC_AddBoolConfigParam(1,  TEXT("UseDrawGouraud469"), CPP_PROPERTY_LOCAL(UseDrawGouraud469), 1);
@@ -810,6 +811,7 @@ void UOpenGLRenderDevice::UnsetRes()
 
 	//Flush textures, buffers, objects
 	Flush(1);
+	MMPresentStop();
 
 #if __WIN32__
 	if (WasFullscreen && m_changedDisplayMode)
@@ -1418,6 +1420,8 @@ void UOpenGLRenderDevice::Unlock(UBOOL Blit)
 	MMBgFlushBatches(1);
 	MMFillHudCopy(1);
 
+	if ( Blit )
+		MMPresentPrepare();   // MMOpenGL: DXGI presentation's stage (MM_Present.cpp)
 	BlitMainFramebuffer();
 
 	BOOL SwappedBuffers = false;
@@ -1468,6 +1472,7 @@ void UOpenGLRenderDevice::Unlock(UBOOL Blit)
 			SDL_GL_SwapWindow(Window);
 		unguard;
 #else
+		if ( !MMPresentShow() )
 		{
 			HDC DC = GL->WindowDC_Get((HWND)Viewport->GetWindow());
 			bool SwapBuffersStatus = (SwapBuffers(DC)) ? true : false;
@@ -1477,6 +1482,7 @@ void UOpenGLRenderDevice::Unlock(UBOOL Blit)
 			m_prevSwapBuffersStatus = SwapBuffersStatus;
 		}
 #endif
+		MMQueueAfterSwap();
 		}
 	}
 

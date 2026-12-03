@@ -94,7 +94,9 @@ Commands:
                              MOVIEACCUM, demo only)
   MOVIEPACE, MOVIETEXRATE    take clock settings; no effect without it
   MOVIELIMIT <fps>           the paced frame limiter (FrameLimit)
-  MOVIESTATS [RESET]         frame time statistics
+  MOVIESTATS [RESET]         frame time statistics (and the frame-queue
+                             limit's waits; with DXGI presentation, the
+                             time of each step of its present)
   MOVIEFLUSH                 textures loaded again
   The stock renderer's: DGL, BUILD, AA.
 
@@ -133,8 +135,25 @@ Settings that change nothing on screen:
   DemoRecordCommand          MOVIEREC's options and its command in a demo
   NoteScale, NoteTop         the notes' size and place (MOVIENOTE)
   FrameLimit                 the paced limiter
+  MaxFramesQueued            frames the graphics card may still be drawing
+                             when the next starts (0 = the driver decides;
+                             1 by default)
+  DXGIPresent                Windows: frames to the screen through a DXGI
+                             flip-model swap chain (WGL_NV_DX_interop2)
+                             instead of SwapBuffers; True by default. The
+                             swap chain's waitable frame-latency object
+                             replaces the MaxFramesQueued fence. Falls back
+                             to SwapBuffers with a log line if anything
+                             fails (MM_Present.cpp)
   KeepDesktopMode            full screen at the desktop's resolution
   TexturesFollowGameSpeed    animated textures in slow motion
+
+Command line:
+  -MMPRESENTTEST=<seconds>   offline present test (tools/presenttest): the
+                             player held on the PlayerStart nearest the
+                             middle of all PlayerStarts, the view turning;
+                             MOVIESTATS to the log after <seconds>, then the
+                             game quits. Offline games only.
 
 Every other setting is the stock renderer's (UTGLR / OldUnreal OpenGLDrv).
 

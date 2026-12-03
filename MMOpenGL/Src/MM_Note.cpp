@@ -488,7 +488,7 @@ void UOpenGLRenderDevice::MMNoteDraw()
 	FOpenGLBase::glGetIntegerv(GL_VIEWPORT, VP);
 	FOpenGLBase::glGetIntegerv(GL_COLOR_WRITEMASK, Mask);
 
-	FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+	FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GMMPresentFBO);
 	FOpenGLBase::glViewport(0, 0, PX, PY);
 	FOpenGLBase::glDisable(GL_DEPTH_TEST);
 	FOpenGLBase::glDisable(GL_CULL_FACE);

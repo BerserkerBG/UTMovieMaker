@@ -1865,7 +1865,7 @@ void UOpenGLRenderDevice::MMLiveFrame(INT SizeX, INT SizeY)
 		FOpenGLBase::glBufferData(GL_PIXEL_PACK_BUFFER, Bytes, nullptr, GL_STREAM_READ);
 		MMLive::Size[i] = Bytes;
 	}
-	FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, 0);
+	FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, GMMPresentFBO);
 	FOpenGLBase::glReadPixels(0, 0, SizeX, SizeY, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 	MMLive::Fence[i] = FOpenGLBase::glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 	FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)PrevPack);

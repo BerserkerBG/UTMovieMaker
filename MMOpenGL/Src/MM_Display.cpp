@@ -73,7 +73,7 @@ void UOpenGLRenderDevice::MMResBlitCapture()
 	FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, GMMResFBO);
 	FOpenGLBase::glViewport(0, 0, GMMResFboW, GMMResFboH);
 	FOpenGLBase::glDrawArrays(GL_TRIANGLE_FAN, 0, 3);
-	FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, 0);
+	FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, GMMPresentFBO);
 	FOpenGLBase::glViewport(PrevVP[0], PrevVP[1], PrevVP[2], PrevVP[3]);
 }
 

@@ -712,6 +712,7 @@ class UOpenGLRenderDevice : public URenderDevice {
 	UBOOL ScreenFlashes;         // the view's flashes (hits, pickups, firing) and its zone's colour (water, slime, lava) over the world
 	INT   SSAAFactor;            // supersampling, the scale per axis: 1 off, 2-4 (3 and 4 need the GL3 path); with any AntiAliasingMode
 	FLOAT FrameLimit;            // paced frame limiter, frames per second, 0 off
+	INT   MaxFramesQueued;       // frames the graphics card may still be working on when the next one starts (0 = the driver decides, 1 by default): MM_Time.cpp
 	INT   TexturesFollowGameSpeed;   // animated textures follow game speed outside takes too
 	FLOAT GradeExposure, GradeContrast, GradeSaturation, GradeVibrance, GradeTemperature, GradeTint;
 	FLOAT GradeFilterR, GradeFilterG, GradeFilterB;   // 0-255 each; 255,255,255 is none
@@ -723,6 +724,7 @@ class UOpenGLRenderDevice : public URenderDevice {
 	FLOAT Bloom3Intensity, Bloom3Threshold, Bloom3Softness, Bloom3Radius, Bloom3Anamorphic, Bloom3TintR, Bloom3TintG, Bloom3TintB;
 	FStringNoInit CapturePath;   // takes go to CapturePath\CaptureN
 	UBOOL SpriteNoStack;         // translucent sprites over each other do not add up (MM_Sprites.cpp)
+	UBOOL DXGIPresent;           // frames to the screen through a DXGI flip-model swap chain, Windows (MM_Present.cpp)
 	UBOOL NoteOn;                // MOVIENOTE's text drawn at all
 	FLOAT NoteScale;             // MOVIENOTE's text size, 0.5-2 (1: a 50th of the window's height; 0.7 by default)
 	FLOAT NoteTop;               // MOVIENOTE's top, percent of the window's height from the top
@@ -774,6 +776,12 @@ class UOpenGLRenderDevice : public URenderDevice {
 	void  MMTimeSetup();
 	void  MMTimeTexture();
 	void  MMTimePace();
+	void  MMQueueAfterSwap();    // the frame-queue limit, after the swap (MM_Time.cpp)
+	void  MMPresentFrame();      // the present test and the presentation note (MM_Time.cpp)
+	UBOOL MMPresentWanted();     // DXGI presentation (MM_Present.cpp)
+	void  MMPresentPrepare();
+	UBOOL MMPresentShow();
+	void  MMPresentStop();
 	void  MMTimeExit();
 	UBOOL MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar);
 

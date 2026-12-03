@@ -1067,10 +1067,28 @@ namespace MMVid
 		return false;
 	}
 
+	// Wine (its ntdll has wine_get_version): the hardware encoders are not
+	// reached through it, and the native Linux build is the way to them.
+	static bool UnderWine()
+	{
+#ifdef _WIN32
+		static int Wine = -1;
+		if (Wine < 0)
+		{
+			HMODULE Nt = GetModuleHandleW(L"ntdll.dll");
+			Wine = (Nt && GetProcAddress(Nt, "wine_get_version")) ? 1 : 0;
+		}
+		return Wine == 1;
+#else
+		return false;
+#endif
+	}
+
 	bool Check(int Format, wchar_t* Error, int ErrorLen)
 	{
 		std::wstring Why;
-		bool Ok = Load();
+		const bool Loaded = Load();
+		bool Ok = Loaded;
 		if (!Ok)
 			Why = LoadError;
 		else
@@ -1111,6 +1129,8 @@ namespace MMVid
 						L"this NVIDIA card or driver cannot encode this format - ") + Why;
 			}
 		}
+		if (!Ok && Loaded && Format != MMCap::FMT_MPEG4 && Format >= MMCap::FMT_H264_NVENC && UnderWine())
+			Why = L"UT is running under Wine and we can't reach the hardware encoders. Try running UT on Linux natively if you'd like to make use of the hardware encoders";
 		if (!Ok && Error && ErrorLen > 0)
 		{
 			wcsncpy(Error, Why.c_str(), ErrorLen - 1);

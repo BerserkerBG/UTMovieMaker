@@ -615,6 +615,206 @@ void UOpenGLRenderDevice::MMTimeTexture()
 }
 
 // Right before the buffer swap.
+/*-----------------------------------------------------------------------------
+	The frame queue. An OpenGL driver lets the game run ahead of the graphics
+	card, often two or three frames, and every frame waiting in that queue is
+	input lag. With MaxFramesQueued 1 or 2, a marker (fence) goes in after each
+	swap, and the next frame starts only once the card has finished the frame
+	that many back: 1 = the frame just swapped (nothing queued), 2 = the one
+	before it. 0 leaves it to the driver: uncapped, the driver's queue
+	overflows and the game freezes for a tenth of a second or more every
+	second or two (measured with tools/presenttest); 1, the default, keeps
+	it smooth at no cost with a frame cap. Never in a take (a recording
+	wants the card busy) or with the paced limiter (which finishes each
+	frame already). While DXGI presents, its swap chain's frame-latency wait
+	takes the fence's place (MM_Present.cpp). The waits are kept for
+	MOVIESTATS.
+-----------------------------------------------------------------------------*/
+
+DOUBLE GMMQueueLastWait = 0.0;
+
+namespace MMQueue
+{
+	static GLsync Fence[3] = {};
+	static INT    Head = 0;
+	static DOUBLE Wait[MMTime::StatMax];
+	static INT    WaitCount = 0, WaitHead = 0;
+
+	static void Clear()
+	{
+		for (INT i = 0; i < 3; i++)
+			if (Fence[i])
+			{
+				FOpenGLBase::glDeleteSync(Fence[i]);
+				Fence[i] = nullptr;
+			}
+		Head = 0;
+	}
+
+	static void Note(DOUBLE Seconds)
+	{
+		Wait[WaitHead] = Seconds;
+		WaitHead = (WaitHead + 1) % MMTime::StatMax;
+		WaitCount = Min(WaitCount + 1, MMTime::StatMax);
+	}
+}
+
+void UOpenGLRenderDevice::MMQueueAfterSwap()
+{
+	using namespace MMQueue;
+	const INT Depth = Clamp(MaxFramesQueued, 0, 2);
+	GMMQueueLastWait = 0.0;
+	if (MMPresentDXGI())
+	{
+		// DXGI presents: its swap chain's own wait (MM_Present.cpp), this one
+		// not used
+		Clear();
+		GMMQueueLastWait = MMPresentWait();
+		Note(GMMQueueLastWait);
+		return;
+	}
+	if (Depth <= 0 || MMTime::LockStep > 0.0 || MMTime::bPacing)
+	{
+		Clear();
+		return;
+	}
+	if (Fence[Head])
+		FOpenGLBase::glDeleteSync(Fence[Head]);
+	Fence[Head] = FOpenGLBase::glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+	const INT W = (Head - (Depth - 1) + 3) % 3;
+	Head = (Head + 1) % 3;
+	if (!Fence[W])
+		return;
+	const DOUBLE T0 = MMTime::Now();
+	FOpenGLBase::glClientWaitSync(Fence[W], GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)100000000);   // 100 ms at most
+	FOpenGLBase::glDeleteSync(Fence[W]);
+	Fence[W] = nullptr;
+	GMMQueueLastWait = MMTime::Now() - T0;
+	Note(GMMQueueLastWait);
+}
+
+/*-----------------------------------------------------------------------------
+	How frames reach the screen, said in the log whenever it changes; and
+	the present test.
+
+	-MMPRESENTTEST=<seconds> on the command line: in an offline game (not a
+	demo, not the entry level), the player is put on the PlayerStart nearest
+	the middle of the level's PlayerStarts, held there, and the view turns
+	at a steady 45 degrees a second. After 3 seconds to settle, the frame
+	stats start; after <seconds> more, MOVIESTATS goes to the log and the
+	game quits. For measuring presentation and latency the same way every
+	time (with PresentMon alongside).
+-----------------------------------------------------------------------------*/
+
+namespace MMPresent
+{
+	static FString Said;
+	static INT     TestSeconds = -2;   // -2 not read yet, -1 no test
+	static INT     Phase = 0;          // 0 waiting for a level, 1 settling, 2 measuring, 3 done
+	static DOUBLE  PhaseStart = 0.0;
+	static FVector Spot(0, 0, 0);
+	static INT     Yaw0 = 0;
+}
+
+void UOpenGLRenderDevice::MMPresentFrame()
+{
+	using namespace MMPresent;
+	if (GIsEditor || !Viewport)
+		return;
+
+	FString Now = FString::Printf(TEXT("MMOpenGL: frames reach the screen through %s; SwapInterval %d (0 = no vsync), MaxFramesQueued %d, frame limit %.2f, %s"),
+		MMPresentDXGI() ? TEXT("a DXGI swap chain") : TEXT("OpenGL's SwapBuffers"), SwapInterval, Clamp(MaxFramesQueued, 0, 2), FrameLimit, Viewport->IsFullscreen() ? TEXT("fullscreen") : TEXT("windowed"));
+	if (Now != Said)
+	{
+		Said = Now;
+		debugf(NAME_Init, TEXT("%s"), *Said);
+	}
+
+	if (TestSeconds == -2)
+	{
+		TestSeconds = -1;
+		INT S = 0;
+		if (Parse(appCmdLine(), TEXT("MMPRESENTTEST="), S) && S > 0)
+			TestSeconds = Clamp(S, 5, 600);
+	}
+	if (TestSeconds < 0 || Phase == 3)
+		return;
+
+	APlayerPawn* P = Viewport->Actor;
+	ULevel* L = P ? P->XLevel : nullptr;
+	if (!P || !L || !P->Level || P->Level->NetMode != NM_Standalone || GMMInDemo || !appStricmp(*L->URL.Map, TEXT("Entry")))
+		return;
+
+	const DOUBLE T = MMTime::Now();
+	if (Phase == 0)
+	{
+		// the PlayerStart nearest the middle of all of them (equal distances:
+		// the first by name), facing its way - the same spot as the mouse
+		// input test, so both see the same scenes
+		FVector Mid(0, 0, 0);
+		INT N = 0;
+		for (INT i = 0; i < L->Actors.Num(); i++)
+		{
+			AActor* A = L->Actors(i);
+			if (A && A->IsA(APlayerStart::StaticClass()))
+			{
+				Mid += A->Location;
+				N++;
+			}
+		}
+		AActor* Best = nullptr;
+		FLOAT BestDist = 0.f;
+		if (N > 0)
+		{
+			Mid /= (FLOAT)N;
+			for (INT i = 0; i < L->Actors.Num(); i++)
+			{
+				AActor* A = L->Actors(i);
+				if (!A || !A->IsA(APlayerStart::StaticClass()))
+					continue;
+				const FLOAT Dist = (A->Location - Mid).Size();
+				if (!Best || Dist < BestDist - 1.f
+					|| (Abs(Dist - BestDist) <= 1.f && appStrcmp(A->GetName(), Best->GetName()) < 0))
+				{
+					Best = A;
+					BestDist = Dist;
+				}
+			}
+		}
+		if (Best)
+		{
+			Spot = Best->Location;
+			Yaw0 = Best->Rotation.Yaw;
+		}
+		Phase = 1;
+		PhaseStart = T;
+		debugf(NAME_Init, TEXT("MMOpenGL: present test: %s, %d s"), *L->URL.Map, TestSeconds);
+	}
+
+	// held on the spot, the view turning steadily
+	L->FarMoveActor(P, Spot, 0, 1);
+	P->Velocity = FVector(0, 0, 0);
+	P->Acceleration = FVector(0, 0, 0);
+	P->ViewRotation = FRotator(0, Yaw0 + (INT)((T - PhaseStart) * 8192.0), 0);
+
+	if (Phase == 1 && T - PhaseStart >= 3.0)
+	{
+		MMTime::StatCount = MMTime::StatHead = 0;
+		MMQueue::WaitCount = MMQueue::WaitHead = 0;
+		MMPresentStatsReset();
+		Phase = 2;
+		PhaseStart = T;
+	}
+	else if (Phase == 2 && T - PhaseStart >= (DOUBLE)TestSeconds)
+	{
+		Phase = 3;
+		debugf(NAME_Init, TEXT("%s"), *Said);
+		MMTimeExec(TEXT("MOVIESTATS"), *GLog);
+		debugf(NAME_Init, TEXT("MMOpenGL: present test done"));
+		GIsRequestingExit = 1;
+	}
+}
+
 UBOOL MMTimeUnpaced()
 {
 	return MMTime::Hooked && MMTime::LockStep > 0.0 && MMTime::TakePace <= 0.0;
@@ -733,6 +933,8 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		if (ParseCommand(&Cmd, TEXT("RESET")))
 		{
 			MMTime::StatCount = MMTime::StatHead = 0;
+			MMQueue::WaitCount = MMQueue::WaitHead = 0;
+			MMPresentStatsReset();
 			Say(Ar, TEXT("MMOpenGL: frame stats cleared"));
 			return 1;
 		}
@@ -757,6 +959,21 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Var += (V[i] - Mean) * (V[i] - Mean);
 		Say(Ar, FString::Printf(TEXT("MMOpenGL: last %d frames: mean %.3f ms (%.2f fps), spread %.3f ms, 1%% %.3f, 50%% %.3f, 99%% %.3f, longest %.3f ms (limit %.2f)"),
 			N, Mean, 1000.0 / Mean, appSqrt(Var / N), V[N / 100], V[N / 2], V[N * 99 / 100], V[N - 1], FrameLimit));
+		// the frame-queue limit's waits, while it is on
+		const INT QN = MMQueue::WaitCount;
+		if (QN >= 10)
+		{
+			DOUBLE QSum = 0.0;
+			for (INT i = 0; i < QN; i++)
+			{
+				V[i] = MMQueue::Wait[i] * 1000.0;
+				QSum += V[i];
+			}
+			std::sort(V, V + QN);
+			Say(Ar, FString::Printf(TEXT("MMOpenGL: waits for the graphics card (MaxFramesQueued %d), last %d frames: mean %.3f ms, 50%% %.3f, 99%% %.3f, longest %.3f ms"),
+				Clamp(MaxFramesQueued, 0, 2), QN, QSum / QN, V[QN / 2], V[QN * 99 / 100], V[QN - 1]));
+		}
+		MMPresentStats(Ar);
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("MOVIELIMIT")))

@@ -65,6 +65,9 @@ All of these are on UTMovieMaker's Video Settings tab (Render Settings).
                   which can improve performance, without light bleeding
                   onto the edges of surfaces.
   Supersampling   Renders at a higher resolution and scales down.
+  DXGI presentation (Win)  Sends the game's frames to the screen through
+                  DirectX instead of OpenGL (on). Windows only. Adds a
+                  negligible amount of input lag.
 
  Offline games and demos
   Replace the sky Replaces the level's sky with a panorama image (HDRI or
