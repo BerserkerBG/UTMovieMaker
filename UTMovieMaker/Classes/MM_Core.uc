@@ -74,7 +74,7 @@ var bool   bClock;                 // the renderer said yes: the clock is locked
 var config bool bUseMovieCapture;  // let the renderer save the frames (on unless switched off here)
 // What the renderer saves them as, sent with each take (the Movie Maker tab
 // sets them; the renderer's own settings are used by anything else).
-var config byte   CaptureFormat;   // 0 PNG, 1 QOI, 2 JPG, 3 TGA, 4 BMP; video: 5 MagicYUV, 6 UTVideo, 7 FFV1, 8 ProRes, 9 DNxHR, 10-12 H.264/H.265/AV1 on NVIDIA, 13 MPEG-4, 14-15 H.264/H.265 through Windows, 16-18 H.264/H.265/AV1 on AMD (the renderer's own numbers)
+var config byte   CaptureFormat;   // 0 PNG, 1 QOI, 2 JPG, 3 TGA, 4 BMP; video: 5 MagicYUV, 6 UTVideo, 7 FFV1, 8 ProRes, 9 DNxHR, 10-12 H.264/H.265/AV1 on NVIDIA, 13 MPEG-4, 14-15 H.264/H.265 through Windows, 16-18 H.264/H.265/AV1 on AMD/Intel (AMD's encoder on Windows, VA-API on Linux; 19-21 the same) (the renderer's own numbers)
 var config int    CaptureQuality;  // JPG quality, 1-100
 var config string CapturePath;     // where the take folders go
 var config string CapturePattern;  // each take's name, with codes the renderer fills in (L level, Y year, M month, D day, H hour, O min, S sec): empty is Capture1, Capture2...
@@ -114,7 +114,7 @@ var config byte   RecordSound;
 var config byte   MusicTiming;
 var config bool   bHearTake;       // the take's sound on the speakers too, as it is made (MMOpenAL)
 var config bool   bUnpauseOnRecord; // a paused demo plays as the take begins; off: the take records it paused until it is unpaused
-var config bool   bCompressVideos; // the lossy video formats compressed harder (the renderer's COMPRESS=1)
+var config bool   bAllHardware;    // every processor thread at normal priority while recording (the renderer's THREADS=ALL)
 var config bool   bCustomRes;      // takes at a resolution of their own (ResW x ResH), not the game window's
 var config int    ResW, ResH;      // that resolution (0 until the Movie Maker tab first opens: then the game window's)
 var config bool   bHudLock;        // HUD Lock: at a custom resolution larger than the window, the HUD laid out at the window's size and scaled up
@@ -197,6 +197,7 @@ var float  LastWallStamp;          // Level.TimeSeconds is dilated; use it only 
 var int    TickNo;
 var Actor  Probe;                  // an animating actor to watch (the flag if there is one)
 var float  ProbeFrameLast;
+var string DevClass;               // the renderer's class, once asked (Dev)
 
 // ---- singleton ----
 static function MM_Core Get(Actor Ctx)
@@ -320,11 +321,11 @@ function StartRec()
 	if (bRecording)
 		return;
 	Spec = FindSpec();
-	// Takes are made with the MMOpenGL renderer only: its take
-	// clock, texture clock and frame saving are what make them exact.
+	// Takes are made with our renderers only: their take clock, texture
+	// clock and frame saving are what make them exact.
 	if (RendererNext(Spec) == "")
 	{
-		NotStarted("takes need the MMOpenGL renderer - it is not the one in use");
+		NotStarted("takes need the" @ RendererNames(Spec) @ "renderer - it is not the one in use");
 		return;
 	}
 	// A video format needs the renderer's video libraries, and the NVIDIA
@@ -332,10 +333,10 @@ function StartRec()
 	if (IsVideo(default.CaptureFormat))
 	{
 		S = Spec.ConsoleCommand("MOVIECAPTURE CHECK" @ TakeOptions());
-		if (InStr(S, "MMOpenGL: ok") != 0)
+		if (Left(Said(S), 2) != "ok")
 		{
-			if (InStr(S, "MMOpenGL: ") == 0)
-				S = Mid(S, Len("MMOpenGL: "));
+			if (Ours(S))
+				S = Said(S);
 			NotStarted(S);
 			return;
 		}
@@ -434,7 +435,7 @@ function StartRec()
 			Spec.ConsoleCommand("MOVIERES" @ Clamp(default.ResW, 64, 16384) @ Clamp(default.ResH, 64, 16384)
 				@ "HUDLOCK=" $ int(default.bHudLock) @ "HUDFILTER=" $ Min(default.HudFilter, 2));
 		CaptureSay = Spec.ConsoleCommand("MOVIECAPTURE BEGIN" @ TakeOptions());
-		bCapture = InStr(CaptureSay, "MMOpenGL: capture ") >= 0;
+		bCapture = InStr(Said(CaptureSay), "capture ") == 0;
 		if (!bCapture)
 			CaptureSay = "";
 		else
@@ -549,14 +550,14 @@ function StartRec()
 	default.bRecordingNow = true;
 	if (bDetailedLog)
 	{
-		Log("UTMOVIEMAKER: start v100 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
+		Log("UTMOVIEMAKER: start v101 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
 		Log("MMCORE: dump total=" $ D.Driver.GetTotalTime() $ " start=" $ D.Driver.GetStartTime()
 			$ " playbackMode=" $ D.Driver.PlayBackMode $ " useShot=" $ bUseShot
 			$ " scaleTextures=" $ bScaleTextures $ " levelT=" $ Level.TimeSeconds
 			$ " pauser='" $ Level.Pauser $ "' spec=" $ Spec $ " view=" $ Spec.ViewTarget);
 	}
 	if (bCapture)
-		Say("Recording:" @ Mid(CaptureSay, Len("MMOpenGL: ")));
+		Say("Recording:" @ Said(CaptureSay));
 	Note("REC KEEP FOR=8 | Recording | Saving to" @ NoteFolder() $ " | " $ NoteSettings());
 	if (bClock)
 		Say("Recording: step recording" @ int(CaptureFrameRate) @ "fps, take clock locked by the renderer");
@@ -718,6 +719,9 @@ static function string FormatName(int F)
 		case 16: return "H264_AMF";
 		case 17: return "HEVC_AMF";
 		case 18: return "AV1_AMF";
+		case 19: return "H264_VAAPI";
+		case 20: return "HEVC_VAAPI";
+		case 21: return "AV1_VAAPI";
 	}
 	return "PNG";
 }
@@ -730,8 +734,7 @@ static function string TakeOptions()
 	if (P == "")
 		P = "..\\MovieMakerRecordings";
 	return "FORMAT=" $ FormatName(default.CaptureFormat) @ "QUALITY=" $ Clamp(default.CaptureQuality, 1, 100)
-		@ "THREADS=AUTO" @ "FPS=" $ int(FClamp(default.CaptureFrameRate, 1.0, 1000.0) + 0.5)
-		@ "COMPRESS=" $ int(default.bCompressVideos)
+		@ "THREADS=" $ ThreadsWord() @ "FPS=" $ int(FClamp(default.CaptureFrameRate, 1.0, 1000.0) + 0.5)
 		@ "DEPTH=" $ int(class'BM_DepthSettings'.static.InTakes())
 		@ "PATH=\"" $ P $ "\""
 		@ PatternOption();
@@ -749,11 +752,19 @@ static function string LiveOptions()
 	if (P == "")
 		P = "..\\MovieMakerRecordings";
 	return "FORMAT=AUTO QUALITY=" $ Clamp(default.CaptureQuality, 1, 100)
-		@ "THREADS=AUTO" @ "FPS=" $ int(FClamp(default.CaptureFrameRate, 10.0, 240.0) + 0.5)
-		@ "COMPRESS=" $ int(default.bCompressVideos)
+		@ "THREADS=" $ ThreadsWord() @ "FPS=" $ int(FClamp(default.CaptureFrameRate, 10.0, 240.0) + 0.5)
 		@ "UNPAUSE=" $ int(default.bUnpauseOnRecord)
 		@ "PATH=\"" $ P $ "\""
 		@ PatternOption();
+}
+
+// THREADS=: ALL with Use all hardware resources (every thread, normal
+// priority), else AUTO (all but one, below the game).
+static function string ThreadsWord()
+{
+	if (default.bAllHardware)
+		return "ALL";
+	return "AUTO";
 }
 
 // PATTERN="<Output Name>" (nothing when it is empty: the renderer then
@@ -853,18 +864,18 @@ static function string FormatTitle(int F)
 		case 13: return "MPEG-4 video (.mp4)";
 		case 14: return "H.264 video (.mp4)";
 		case 15: return "H.265 video (.mp4)";
-		case 16: return "H.264 video, AMD (.mp4)";
-		case 17: return "H.265 video, AMD (.mp4)";
-		case 18: return "AV1 video, AMD RX 7000+ (.mp4)";
+		case 16: case 19: return "H.264 video, AMD/Intel (.mp4)";
+		case 17: case 20: return "H.265 video, AMD/Intel (.mp4)";
+		case 18: case 21: return "AV1 video, AMD 7000+/Intel Arc (.mp4)";
 	}
 	return "PNG images";
 }
 
-// Whether format F can record on this computer, asked of MMOpenGL, which
+// Whether format F can record on this computer, asked of the renderer, which
 // opens the encoder on a small picture and closes it again: the same test a
 // take makes before it starts, so it answers for this card, its driver,
 // this system and the video libraries all at once. "" when it can, or when
-// there is no MMOpenGL to ask (nothing then can be said); else why not.
+// there is no renderer of ours to ask (nothing then can be said); else why not.
 // Images always can.
 static function string FormatProblem(PlayerPawn P, int F)
 {
@@ -873,11 +884,11 @@ static function string FormatProblem(PlayerPawn P, int F)
 	if (P == None || !IsVideo(F))
 		return "";
 	S = P.ConsoleCommand("MOVIECAPTURE CHECK FORMAT=" $ FormatName(F));
-	if (InStr(S, "MMOpenGL: ") != 0 || InStr(S, "MMOpenGL: ok") == 0)
+	if (!Ours(S) || Left(Said(S), 2) == "ok")
 		return "";
 	// "cannot record <format> - <why> - <the video library's own words>":
 	// the plain why is kept; the rest is in the log
-	S = Mid(S, Len("MMOpenGL: "));
+	S = Said(S);
 	if (InStr(S, " - ") > 0)
 		S = Mid(S, InStr(S, " - ") + 3);
 	if (InStr(S, " - ") > 0)
@@ -886,8 +897,9 @@ static function string FormatProblem(PlayerPawn P, int F)
 }
 
 // The format to fall back on when F cannot record here: H.264 on the card's
-// own encoder (NVIDIA, then AMD), then through Windows, then MPEG-4, which
-// any computer makes; PNG when no video can be made at all.
+// own encoder (NVIDIA, then AMD/Intel: AMD's on Windows, VA-API on Linux), then through
+// Windows, then MPEG-4, which any computer makes; PNG when no video can be
+// made at all.
 static function int WorkingFormat(PlayerPawn P)
 {
 	if (FormatProblem(P, 10) == "")
@@ -903,7 +915,7 @@ static function int WorkingFormat(PlayerPawn P)
 
 static function bool IsVideo(int F)
 {
-	return F >= 5 && F <= 18;
+	return F >= 5 && F <= 21;
 }
 
 // The formats that use CaptureQuality: JPG and the NVIDIA video ones.
@@ -922,7 +934,7 @@ static function float PaceOf(int S)
 	return 1.0;
 }
 
-// What the renderer is: "" if it is not MMOpenGL, else its answer
+// What the renderer is: "" if it is not one of ours, else its answer
 // about the next take ("next Capture3 in C:\...\MovieMakerRecordings").
 static function string RendererNext(PlayerPawn P)
 {
@@ -931,9 +943,61 @@ static function string RendererNext(PlayerPawn P)
 	if (P == None)
 		return "";
 	S = P.ConsoleCommand("MOVIECAPTURE NEXT" @ TakeOptions());
-	if (InStr(S, "MMOpenGL: ") != 0)
+	return Said(S);
+}
+
+// A renderer of ours starts its answers with its name: "MMOpenGL: " or
+// "MMD3D11: ". Ours: whether S is such an answer; Said: S without the name
+// ("" if it is not one).
+static function bool Ours(string S)
+{
+	return InStr(S, "MMOpenGL: ") == 0 || InStr(S, "MMD3D11: ") == 0;
+}
+
+static function string Said(string S)
+{
+	if (!Ours(S))
 		return "";
-	return Mid(S, Len("MMOpenGL: "));
+	return Mid(S, InStr(S, ": ") + 2);
+}
+
+// The renderer's class, for its settings ("MMOpenGL.MMOpenGLRenderDevice",
+// "MMD3D11.MMD3D11RenderDevice"); "" with another renderer. Asked once: it
+// stays until the game restarts.
+static function string Dev(PlayerPawn P)
+{
+	local string S;
+
+	if (default.DevClass != "" || P == None)
+		return default.DevClass;
+	S = Said(P.ConsoleCommand("MOVIERENDERER"));
+	if (InStr(S, ".") > 0)
+		default.DevClass = S;
+	return default.DevClass;
+}
+
+static function bool IsD3D11(PlayerPawn P)
+{
+	return Left(Dev(P), 8) ~= "MMD3D11.";
+}
+
+// The renderers Movie Maker works with, as messages name them: MMD3D11
+// only where it is installed (Windows).
+static function string RendererNames(PlayerPawn P)
+{
+	local int i;
+	local string S;
+
+	if (P != None)
+		for (i = 0; i < 100; i++)
+		{
+			S = P.GetNextInt("Engine.RenderDevice", i);
+			if (S == "")
+				break;
+			if (S ~= "MMD3D11.MMD3D11RenderDevice")
+				return "MMOpenGL or MMD3D11";
+		}
+	return "MMOpenGL";
 }
 
 //-----------------------------------------------------------------------------
@@ -1120,8 +1184,8 @@ function CaptureEnd()
 				P.ConsoleCommand("MOVIESWAP 1");
 				break;
 			}
-	if (InStr(S, "MMOpenGL: ") == 0)
-		Say("Recording:" @ Mid(S, Len("MMOpenGL: ")));
+	if (Ours(S))
+		Say("Recording:" @ Said(S));
 	// files that failed at the end (the last ones written)
 	if (StopWhy == "" && InStr(S, ", last failed: ") >= 0)
 		StopWhy = "Writing failed:" @ Mid(S, InStr(S, ", last failed: ") + Len(", last failed: "));
@@ -1845,6 +1909,11 @@ function Tick(float Delta)
 		// long. Done here, by udemo's own code.
 		if (D.PlayerLinked != None)
 			D.PlayerTick(0.0 - FMax(Delta, 0.001));
+		// And with Follow my cam on (udemo's own setting, on by default), the
+		// spectator's update places its camera after the read: in a take that
+		// update came before it. See FollowCam.
+		if (class'DemoSettings'.default.FollowMyCam && !D.bSeeking)
+			FollowCam(D);
 		// What follows a pawn was moved with it in the level's update; the
 		// read may have moved the pawn since.
 		FollowOwners();
@@ -2183,6 +2252,31 @@ function SendTexRate(float R)
 	TexRateSent = R;
 }
 
+// The spectator's camera placed for the demo just read, as udemo's own
+// update does it in playback (Follow my cam). udemo eases the view of a
+// player watched in first person between his demo updates, and only in the
+// first calculation of the view after the level clock moves; the weapon it
+// draws later in the frame is aimed by the next one, which has nothing to
+// ease and takes his own view. In playback its update makes that first
+// calculation, so the camera and the weapon both take his view. In a take
+// the read moves the level clock after that update, so the camera was eased
+// and the weapon was not: it swung about on the screen, the more with View
+// Bob, at the beat of the take's frames against the demo's.
+function FollowCam(DemoPlaybackSpec D)
+{
+	local Actor Cam;
+	local vector CamLoc;
+	local rotator CamRot;
+
+	D.PlayerCalcView(Cam, CamLoc, CamRot);
+	if (Cam != D)
+	{
+		D.SetLocation(CamLoc);
+		D.SetRotation(CamRot);
+		D.ViewRotation = CamRot;
+	}
+}
+
 // What follows a pawn about (PHYS_Trailer: a shield's glow, a power-up's
 // shell) put back on it. Moved with the level's update before the demo read,
 // it would be left where its pawn was until the next frame. (Only what does
@@ -2470,7 +2564,7 @@ function Say(string S)
 	LastSaid = S;
 }
 
-// A note at the top of the window, drawn by MMOpenGL and never recorded:
+// A note at the top of the window, drawn by the renderer and never recorded:
 // "[REC|STOP] [KEEP] [FOR=<s>] | <title> | <line> ..." (see its MOVIENOTE).
 // Nothing with another renderer.
 function Note(string S)
@@ -2486,21 +2580,32 @@ function NotStarted(string Why)
 	Note("FOR=5 | Recording not started | " $ Why);
 }
 
-// Why a tab (Who) is locked: MMOpenGL or MMOpenAL is not the driver in
-// use (bGL, bAL: each is). "" with both.
-static function string WhyLocked(PlayerPawn P, string Who, bool bGL, bool bAL)
+// Why a tab (Who) is locked: our renderer or MMOpenAL is not the driver
+// in use (bGL, bAL: each is). "" with both. bButtons: the box shows Change
+// Video Renderer / Change Audio Driver (the game can restart itself).
+static function string WhyLocked(PlayerPawn P, string Who, bool bGL, bool bAL, bool bButtons)
 {
-	local string S;
+	local string S, R;
 
 	if (P == None || (bGL && bAL))
 		return "";
-	if (!bGL && !bAL)
-		S = Who @ "needs the MMOpenGL renderer and the MMOpenAL audio driver. Pick them in Preferences: Video, Renderer; and Audio, Audio Device. Then start the game again.";
+	R = "the" @ RendererNames(P) @ "renderer";
+	if (bButtons)
+	{
+		if (!bGL && !bAL)
+			S = Who @ "needs" @ R @ "and the MMOpenAL audio driver. Press Change Video Renderer, then Change Audio Driver: each restarts the game and asks which to use.";
+		else if (!bGL)
+			S = Who @ "needs" @ R $ ". Press Change Video Renderer: the game restarts and asks which renderer to use.";
+		else
+			S = Who @ "needs the MMOpenAL audio driver. Press Change Audio Driver: the game restarts and asks which audio driver to use.";
+	}
+	else if (!bGL && !bAL)
+		S = Who @ "needs" @ R @ "and the MMOpenAL audio driver. Pick them in Preferences: Video, Renderer; and Audio, Audio Device. Then start the game again.";
 	else if (!bGL)
-		S = Who @ "needs the MMOpenGL renderer: pick it in Preferences, Video, Renderer, then start the game again.";
+		S = Who @ "needs" @ R $ ": pick it in Preferences, Video, Renderer, then start the game again.";
 	else
 		S = Who @ "needs the MMOpenAL audio driver: pick it in Preferences, Audio, Audio Device, then start the game again.";
-	return S @ "Already picked and still not in use? Then it could not load: put its files from the package back in System, and install Microsoft's Visual C++ Redistributable (x64).";
+	return S @ "Already picked and still not in use? Then it could not load: put its files from the package back in System.";
 }
 
 // Whether the game's audio device is MMOpenAL.
@@ -2527,7 +2632,6 @@ defaultproperties
 	BlurCurve=1
 	BlurFrameBlending=2
 	BlurGamma=6.000000
-	bCompressVideos=True
 	bUnpauseOnRecord=True
 	bBlurFill=True
 	FillSpan=12.000000

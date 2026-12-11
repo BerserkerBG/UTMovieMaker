@@ -5,7 +5,7 @@
 
 	  MagicYUV .avi, UTVideo .avi, FFV1 .mkv   lossless RGB (alpha capable)
 	  ProRes 4444 .mov, DNxHR 444 .mov         10-bit 4:4:4
-	  H264/HEVC/AV1 _NVENC, _AMF; H264/HEVC _MF  .mp4 hardware encoders
+	  H264/HEVC/AV1 _NVENC, _AMF, _VAAPI; H264/HEVC _MF  .mp4 hardware encoders
 	  MPEG4 .mp4                                software, plays anywhere
 	CaptureQuality sets the lossy encoders' quality (100 best). Lossy output
 	is BT.709 limited range and tagged as such.
@@ -15,6 +15,13 @@
 	video take starts, so nothing else needs them and no other FFmpeg on the
 	system is picked up. Entry points come from GetProcAddress; the headers
 	only provide types.
+
+	VA-API (Linux): libavutil needs libva.so.2 and libva-drm.so.2. The
+	system's are loaded first (they match its VA drivers); without them, or
+	when they are too old for libavutil, the ones in System/MMOpenGL. The
+	encoders work on the graphics card's own surfaces: each picture is
+	converted to NV12 here and uploaded. The render node (/dev/dri/renderD128
+	and on) is the first whose driver opens the encoder, kept for the session.
 
 	One writer thread per file converts, encodes and writes in order; the
 	encoders slice frames over CaptureThreads threads. External audio from
@@ -54,6 +61,7 @@ extern "C"
 #include <libavutil/avutil.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
+#include <libavutil/hwcontext.h>
 #include <libswscale/swscale.h>
 }
 
@@ -95,6 +103,14 @@ namespace MMVid
 		X(avutil, av_log_set_callback) \
 		X(avutil, av_log_set_level) \
 		X(avutil, av_d2q) \
+		X(avutil, av_frame_unref) \
+		X(avutil, av_buffer_ref) \
+		X(avutil, av_buffer_unref) \
+		X(avutil, av_hwdevice_ctx_create) \
+		X(avutil, av_hwframe_ctx_alloc) \
+		X(avutil, av_hwframe_ctx_init) \
+		X(avutil, av_hwframe_get_buffer) \
+		X(avutil, av_hwframe_transfer_data) \
 		X(swscale, sws_scale_frame) \
 		X(swscale, sws_alloc_context) \
 		X(swscale, sws_init_context) \
@@ -178,11 +194,35 @@ namespace MMVid
 		std::string Dir;
 		for (wchar_t C : DirW)
 			Dir += (char)C;
+		// libavutil's VA-API part: the system's libva, else ours; a system
+		// libva libavutil cannot use (older than the 2.14 it was built
+		// with) is let go and ours taken instead.
+		static const char* Va[] = { "libva.so.2", "libva-drm.so.2" };
+		void* VaMod[2] = {};
+		bool VaOwn = false;
+		auto OwnVa = [&]()
+		{
+			for (int v = 1; v >= 0; v--)
+				if (VaMod[v])
+					dlclose(VaMod[v]);
+			VaOwn = true;
+			for (int v = 0; v < 2; v++)
+				VaMod[v] = dlopen((Dir + Va[v]).c_str(), RTLD_NOW | RTLD_GLOBAL);
+		};
+		for (int v = 0; v < 2 && (v == 0 || VaMod[0]); v++)
+			VaMod[v] = dlopen(Va[v], RTLD_NOW | RTLD_GLOBAL);
+		if (!VaMod[0] || !VaMod[1])
+			OwnVa();
 		static const char* Files[] = { "libavutil.so.59", "libswscale.so.8", "libavcodec.so.61", "libavformat.so.61" };
 		void* Mod[4] = {};
 		for (int i = 0; i < 4; i++)
 		{
 			Mod[i] = dlopen((Dir + Files[i]).c_str(), RTLD_NOW | RTLD_GLOBAL);
+			if (!Mod[i] && i == 0 && !VaOwn)
+			{
+				OwnVa();
+				Mod[i] = dlopen((Dir + Files[i]).c_str(), RTLD_NOW | RTLD_GLOBAL);
+			}
 			if (!Mod[i])
 			{
 				LoadError = L"the video libraries are missing: " + DirW + Widen(Files[i]) + L" could not be loaded (" + Widen(dlerror()) + L")";
@@ -287,15 +327,20 @@ namespace MMVid
 			case MMCap::FMT_FFV1:       return { "ffv1",       { AV_PIX_FMT_BGR0, AV_PIX_FMT_GBRP, AV_PIX_FMT_NONE }, true };
 			case MMCap::FMT_PRORES:     return { "prores_ks",  { AV_PIX_FMT_YUV444P10, AV_PIX_FMT_NONE, AV_PIX_FMT_NONE }, false };
 			case MMCap::FMT_DNXHR:      return { "dnxhd",      { AV_PIX_FMT_YUV444P10, AV_PIX_FMT_NONE, AV_PIX_FMT_NONE }, false };
-			case MMCap::FMT_H264_NVENC: return { "h264_nvenc", { AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12, AV_PIX_FMT_NONE }, false };
-			case MMCap::FMT_HEVC_NVENC: return { "hevc_nvenc", { AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12, AV_PIX_FMT_NONE }, false };
-			case MMCap::FMT_AV1_NVENC:  return { "av1_nvenc",  { AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV12, AV_PIX_FMT_NONE }, false };
+			// (NV12 first: the encoder's own layout, and the card's conversion's)
+			case MMCap::FMT_H264_NVENC: return { "h264_nvenc", { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE }, false };
+			case MMCap::FMT_HEVC_NVENC: return { "hevc_nvenc", { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE }, false };
+			case MMCap::FMT_AV1_NVENC:  return { "av1_nvenc",  { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE }, false };
 			case MMCap::FMT_MPEG4:      return { "mpeg4",      { AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE, AV_PIX_FMT_NONE }, false };
 			case MMCap::FMT_H264_MF:    return { "h264_mf",    { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE }, false };
 			case MMCap::FMT_HEVC_MF:    return { "hevc_mf",    { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE }, false };
 			case MMCap::FMT_H264_AMF:   return { "h264_amf",   { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE }, false };
 			case MMCap::FMT_HEVC_AMF:   return { "hevc_amf",   { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE }, false };
 			case MMCap::FMT_AV1_AMF:    return { "av1_amf",    { AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NONE }, false };
+			// (converted here to NV12; the encoder takes it as a VA surface)
+			case MMCap::FMT_H264_VAAPI: return { "h264_vaapi", { AV_PIX_FMT_NV12, AV_PIX_FMT_NONE, AV_PIX_FMT_NONE }, false };
+			case MMCap::FMT_HEVC_VAAPI: return { "hevc_vaapi", { AV_PIX_FMT_NV12, AV_PIX_FMT_NONE, AV_PIX_FMT_NONE }, false };
+			case MMCap::FMT_AV1_VAAPI:  return { "av1_vaapi",  { AV_PIX_FMT_NV12, AV_PIX_FMT_NONE, AV_PIX_FMT_NONE }, false };
 		}
 		return { nullptr, { AV_PIX_FMT_NONE, AV_PIX_FMT_NONE, AV_PIX_FMT_NONE }, true };
 	}
@@ -316,11 +361,40 @@ namespace MMVid
 
 	static int Clampi(int V, int Lo, int Hi) { return V < Lo ? Lo : (V > Hi ? Hi : V); }
 
+	static bool IsVaapi(int Format) { return Format >= MMCap::FMT_H264_VAAPI && Format <= MMCap::FMT_AV1_VAAPI; }
+
+	// VA-API devices, one per render node (/dev/dri/renderD128 + n), made
+	// when first asked for; VaNode: the one whose encoder opened (-1: none
+	// yet). Kept for the session.
+	static const int VaNodes = 8;
+	static AVBufferRef* VaDev[VaNodes] = {};
+	static bool VaTried[VaNodes] = {};
+	static bool VaThere[VaNodes] = {};
+	static int VaNode = -1;
+
+	static AVBufferRef* VaDevice(int N, std::wstring& Error)
+	{
+		char Path[64];
+		snprintf(Path, sizeof(Path), "/dev/dri/renderD%d", 128 + N);
+		if (!VaTried[N])
+		{
+			VaTried[N] = true;
+			FILE* Node = fopen(Path, "rb");
+			VaThere[N] = Node != nullptr;
+			if (Node)
+				fclose(Node);
+			if (VaThere[N] && Api.av_hwdevice_ctx_create(&VaDev[N], AV_HWDEVICE_TYPE_VAAPI, Path, nullptr, 0) < 0)
+				VaDev[N] = nullptr;
+		}
+		if (VaThere[N] && !VaDev[N])
+			Error = Widen(Path) + L": no VA-API driver for this graphics card";
+		return VaDev[N];
+	}
+
 	// Media Foundation: the graphics card's encoder is tried first (Check);
 	// if Windows has none for this format, its own, on the processor.
 	static bool MfHw = true;
 	static bool LiveSpeed = false;   // a live recording: encoders set to keep up with the game (MMVid::SetLive)
-	static bool Compact = false;     // smaller files: B-frames, longer GOP, slower presets (MMVid::SetCompact)
 
 	// The encoder for a W x H picture, open. Null: Error says why.
 	// The same with an alpha channel (Alpha cutout): only those formats that
@@ -337,17 +411,13 @@ namespace MMVid
 		return SpecOf(Format);
 	}
 
-	// Small: Compact's settings, 2 (all of them) or 1 (what any card has),
-	// 0 off. Lossless formats ignore it. The lossy ones spend more of the
-	// encoder's work per frame for fewer bits at the same quality setting:
-	// B-frames (pictures predicted from both sides), key frames further
-	// apart, slower presets; at 2 also NVIDIA's look-ahead and adaptive
-	// quantisation with a constant-quality target (bits go where the eye
-	// sees them, few to still and flat parts), AMD's quality-defined VBR.
-	static AVCodecContext* OpenEncoderAs(int Format, int Quality, double Fps, int Threads, int W, int H, bool GlobalHeader, AVPixelFormat& Pix, std::wstring& Error, bool Alpha, int Small)
+	// The lossy formats: a fixed quantiser from Quality, no B-frames, a key
+	// frame every 2 seconds, and the encoder's quicker settings - the file's
+	// size is the Quality slider's to decide, the encoder's speed comes first.
+	// (Node: VA-API's render node.)
+	static AVCodecContext* OpenEncoderOn(int Format, int Quality, double Fps, int Threads, int W, int H, bool GlobalHeader, AVPixelFormat& Pix, std::wstring& Error, bool Alpha, int Node)
 	{
-		const double Rate1 = Fps > 0.0 ? Fps : 60.0;
-		const int Gop = (int)(Rate1 * (Small >= 2 ? 10.0 : (Small ? 5.0 : 2.0)));
+		const int Gop = (int)((Fps > 0.0 ? Fps : 60.0) * 2.0);
 		const FSpec Sp = Alpha ? AlphaSpecOf(Format) : SpecOf(Format);
 		const AVCodec* C = Sp.Encoder ? Api.avcodec_find_encoder_by_name(Sp.Encoder) : nullptr;
 		if (!C)
@@ -355,7 +425,7 @@ namespace MMVid
 			Error = L"no " + Widen(Sp.Encoder ? Sp.Encoder : "?") + L" encoder in the video libraries";
 			return nullptr;
 		}
-		Pix = PickPix(C, Sp);
+		Pix = IsVaapi(Format) ? Sp.Pix[0] : PickPix(C, Sp);
 		if (Pix == AV_PIX_FMT_NONE)
 		{
 			Error = L"the encoder takes none of the picture formats wanted";
@@ -427,11 +497,7 @@ namespace MMVid
 				X->flags |= AV_CODEC_FLAG_QSCALE;
 				X->global_quality = FF_QP2LAMBDA * Q;
 				X->gop_size = Gop;
-				X->max_b_frames = Small ? 2 : 0;
-				if (Small && !LiveSpeed)
-					Api.av_opt_set(X->priv_data, "mbd", "rd", 0);   // each block's mode by its real cost
-				if (Small >= 2 && !LiveSpeed)
-					Api.av_opt_set_int(X->priv_data, "trellis", 1, 0);
+				X->max_b_frames = 0;
 				break;
 			}
 			case MMCap::FMT_H264_MF:
@@ -445,7 +511,7 @@ namespace MMVid
 				Api.av_opt_set_int(X->priv_data, "hw_encoding", MfHw ? 1 : 0, 0);
 				X->bit_rate = (int64_t)((double)W * H * (Fps > 0.0 ? Fps : 60.0) * (0.05 + 0.25 * Clampi(Quality, 1, 100) / 100.0));
 				X->gop_size = Gop;
-				X->max_b_frames = Small ? 2 : 0;
+				X->max_b_frames = 0;
 				X->thread_count = 1;
 				break;
 			}
@@ -458,27 +524,61 @@ namespace MMVid
 				if (Format == MMCap::FMT_AV1_AMF)
 					Qp = Clampi(Qp * 4, 0, 255);
 				Api.av_opt_set(X->priv_data, "usage", "transcoding", 0);
-				Api.av_opt_set(X->priv_data, "quality", (LiveSpeed && !Small) ? "balanced" : "quality", 0);
-				if (Small >= 2)
-				{
-					// quality-defined VBR (1-51, higher finer) with pre-analysis;
-					// the peak only a ceiling
-					Api.av_opt_set(X->priv_data, "rc", "qvbr", 0);
-					Api.av_opt_set_int(X->priv_data, "qvbr_quality_level", Clampi(63 - Clampi(12 + (100 - Clampi(Quality, 1, 100)) / 2, 0, 51), 1, 51), 0);
-					Api.av_opt_set_int(X->priv_data, "preanalysis", 1, 0);
-					X->bit_rate = (int64_t)((double)W * H * Rate1 * 0.15);
-					X->rc_max_rate = X->bit_rate * 4;
-					X->rc_buffer_size = (int)Clampi((int)(X->rc_max_rate / 1000), 1000, 2000000) * 1000;
-				}
-				else
-				{
-					Api.av_opt_set(X->priv_data, "rc", "cqp", 0);
-					Api.av_opt_set_int(X->priv_data, "qp_i", Qp, 0);
-					Api.av_opt_set_int(X->priv_data, "qp_p", Qp, 0);
-					Api.av_opt_set_int(X->priv_data, "qp_b", Qp, 0);
-				}
+				Api.av_opt_set(X->priv_data, "quality", "balanced", 0);   // (as NVENC's preset)
+				Api.av_opt_set(X->priv_data, "rc", "cqp", 0);
+				Api.av_opt_set_int(X->priv_data, "qp_i", Qp, 0);
+				Api.av_opt_set_int(X->priv_data, "qp_p", Qp, 0);
+				Api.av_opt_set_int(X->priv_data, "qp_b", Qp, 0);
 				X->gop_size = Gop;
-				X->max_b_frames = (Small >= 2 && Format == MMCap::FMT_H264_AMF) ? 2 : 0;
+				X->max_b_frames = 0;
+				X->thread_count = 1;
+				break;
+			}
+			case MMCap::FMT_H264_VAAPI:
+			case MMCap::FMT_HEVC_VAAPI:
+			case MMCap::FMT_AV1_VAAPI:
+			{
+				// the card's surfaces, NV12, on render node Node; a constant
+				// quantiser as NVENC's (AV1's scale is 4 times wider)
+				AVBufferRef* Dev = VaDevice(Node, Error);
+				if (!Dev)
+				{
+					if (Error.empty())
+						Error = L"no graphics card here";
+					Api.avcodec_free_context(&X);
+					return nullptr;
+				}
+				AVBufferRef* Frames = Api.av_hwframe_ctx_alloc(Dev);
+				if (!Frames)
+				{
+					Error = L"out of memory";
+					Api.avcodec_free_context(&X);
+					return nullptr;
+				}
+				AVHWFramesContext* Fc = (AVHWFramesContext*)Frames->data;
+				Fc->format = AV_PIX_FMT_VAAPI;
+				Fc->sw_format = AV_PIX_FMT_NV12;
+				Fc->width = W;
+				Fc->height = H;
+				Fc->initial_pool_size = 16;
+				const int FErr = Api.av_hwframe_ctx_init(Frames);
+				if (FErr < 0)
+				{
+					Error = L"the graphics card's surfaces could not be made: " + ErrText(FErr);
+					Api.av_buffer_unref(&Frames);
+					Api.avcodec_free_context(&X);
+					return nullptr;
+				}
+				X->hw_frames_ctx = Api.av_buffer_ref(Frames);
+				Api.av_buffer_unref(&Frames);
+				X->pix_fmt = AV_PIX_FMT_VAAPI;
+				int Qp = Clampi(12 + (100 - Clampi(Quality, 1, 100)) / 2, 0, 51);
+				if (Format == MMCap::FMT_AV1_VAAPI)
+					Qp = Clampi(Qp * 4, 0, 255);
+				Api.av_opt_set(X->priv_data, "rc_mode", "CQP", 0);
+				X->global_quality = Qp;
+				X->gop_size = Gop;
+				X->max_b_frames = 0;
 				X->thread_count = 1;
 				break;
 			}
@@ -486,31 +586,15 @@ namespace MMVid
 			{
 				// Quality 100 -> QP 12 (as good as it gets), 92 -> 16, 50 -> 37.
 				const int Qp = Clampi(12 + (100 - Clampi(Quality, 1, 100)) / 2, 0, 51);
-				Api.av_opt_set(X->priv_data, "preset", Small ? (LiveSpeed ? "p5" : "p7") : (LiveSpeed ? "p3" : "p5"), 0);
+				// (p3: at a fixed quantiser a slower preset buys a smaller file,
+				// not a better picture; at p5 the card's encoder held a 1440p
+				// take to about 160 frames a second, at p3 about 230)
+				Api.av_opt_set(X->priv_data, "preset", "p3", 0);
 				Api.av_opt_set(X->priv_data, "tune", "hq", 0);
-				if (Small >= 2)
-				{
-					// constant quality (VBR, no bit rate target) at the same
-					// number, looking 32 frames ahead, adaptive quantisation
-					// in space (and time: H.264, H.265), B-frames as references
-					Api.av_opt_set(X->priv_data, "rc", "vbr", 0);
-					Api.av_opt_set_int(X->priv_data, "cq", Qp, 0);
-					X->bit_rate = 0;
-					Api.av_opt_set_int(X->priv_data, "rc-lookahead", 32, 0);
-					Api.av_opt_set_int(X->priv_data, "spatial-aq", 1, 0);
-					if (Format != MMCap::FMT_AV1_NVENC)
-						Api.av_opt_set_int(X->priv_data, "temporal-aq", 1, 0);
-					Api.av_opt_set(X->priv_data, "b_ref_mode", "middle", 0);
-					if (!LiveSpeed)
-						Api.av_opt_set(X->priv_data, "multipass", "qres", 0);
-				}
-				else
-				{
-					Api.av_opt_set(X->priv_data, "rc", "constqp", 0);
-					Api.av_opt_set_int(X->priv_data, "qp", Qp, 0);
-				}
+				Api.av_opt_set(X->priv_data, "rc", "constqp", 0);
+				Api.av_opt_set_int(X->priv_data, "qp", Qp, 0);
 				X->gop_size = Gop;
-				X->max_b_frames = Small >= 2 ? 3 : (Small ? 2 : 0);
+				X->max_b_frames = 0;
 				X->thread_count = 1;
 				break;
 			}
@@ -525,15 +609,32 @@ namespace MMVid
 		return X;
 	}
 
-	// With Compact, a card or driver that refuses some of it (B-frames as
-	// references, look-ahead, AMD's QVBR...) gets the next step down.
+	// VA-API: the render node that opened before, else each in turn (a
+	// computer with two graphics cards: the first whose driver encodes this).
 	static AVCodecContext* OpenEncoder(int Format, int Quality, double Fps, int Threads, int W, int H, bool GlobalHeader, AVPixelFormat& Pix, std::wstring& Error, bool Alpha = false)
 	{
-		if (Compact && !SpecOf(Format).Lossless)
-			for (int Small = 2; Small >= 1; Small--)
-				if (AVCodecContext* X = OpenEncoderAs(Format, Quality, Fps, Threads, W, H, GlobalHeader, Pix, Error, Alpha, Small))
-					return X;
-		return OpenEncoderAs(Format, Quality, Fps, Threads, W, H, GlobalHeader, Pix, Error, Alpha, 0);
+		if (!IsVaapi(Format))
+			return OpenEncoderOn(Format, Quality, Fps, Threads, W, H, GlobalHeader, Pix, Error, Alpha, 0);
+		if (VaNode >= 0)
+			if (AVCodecContext* X = OpenEncoderOn(Format, Quality, Fps, Threads, W, H, GlobalHeader, Pix, Error, Alpha, VaNode))
+				return X;
+		std::wstring First;
+		for (int N = 0; N < VaNodes; N++)
+		{
+			if (N == VaNode)
+				continue;
+			std::wstring Why;
+			if (AVCodecContext* X = OpenEncoderOn(Format, Quality, Fps, Threads, W, H, GlobalHeader, Pix, Why, Alpha, N))
+			{
+				VaNode = N;
+				return X;
+			}
+			if (First.empty() && Why != L"no graphics card here")
+				First = Why;
+		}
+		if (VaNode < 0)
+			Error = First.empty() ? L"no graphics card here (no /dev/dri/renderD128)" : First;
+		return nullptr;
 	}
 
 	/*-------------------------------------------------------------------------
@@ -550,7 +651,9 @@ namespace MMVid
 		SwsContext* Sws = nullptr;
 		AVFrame* Frame = nullptr;
 		AVFrame* Src = nullptr;    // wraps each picture as read (no copy)
+		AVFrame* Hw = nullptr;     // VA-API: Frame uploaded to the card
 		AVPacket* Packet = nullptr;
+		std::mutex Mux;            // the file's writes: the writer's pictures, the sound thread's sound
 		AVPixelFormat Pix = AV_PIX_FMT_NONE;
 		int W = 0, H = 0;
 		int64_t Next = 0;          // the next frame's number in the file
@@ -574,18 +677,40 @@ namespace MMVid
 	// The take's sound, from MMOpenAL (MMVidAudioBegin/Push below):
 	// mixed on the take's clock, put in the take's first video file as its
 	// sound track. AudioRate 0: none this take.
+	// It is encoded on a thread of its own (SoundRun), so the writer's
+	// thread only hands pictures to their encoder; the two share the file's
+	// writes (FFile::Mux).
 	static int    AudioRate = 0;
 	static bool   AudioTaken = false;      // a file carries it (the writer thread's)
 	static FFile* AudioFile = nullptr;     // that file (the writer thread's)
-	static std::vector<float> AudioStage;  // pushed, not yet taken by the writer (under Lock)
-	static std::vector<float> AudioWait;   // taken before the file was there (the writer thread's)
+	static std::vector<float> AudioStage;  // pushed, not yet encoded (under Lock)
+	static FFile* SoundFile = nullptr;     // the file the sound thread feeds, once its header is written (under Lock)
+	static bool   SoundBusy = false, SoundQuit = false;   // (under Lock)
+	static std::condition_variable SoundWake, SoundIdle;
+	static std::thread Sounder;
 	static MMCap::FStats Counts = {};
+
+	// Where the writer's time goes, for the take's report: the picture made
+	// ready (colours), handed to the encoder, packets taken from it, written
+	// to the file; and the sound thread's (TSound). Summed over the take and
+	// reset when its files are finished.
+	static double TPrep = 0.0, TSend = 0.0, TRecv = 0.0, TDisk = 0.0, TSound = 0.0;
+	static int64_t TFrames = 0;
+	static double Lap(std::chrono::steady_clock::time_point& T)
+	{
+		const auto N = std::chrono::steady_clock::now();
+		const double D = std::chrono::duration<double>(N - T).count();
+		T = N;
+		return D;
+	}
 
 	static bool WritePackets(FFile& F)
 	{
+		auto T = std::chrono::steady_clock::now();
 		for (;;)
 		{
 			int Err = Api.avcodec_receive_packet(F.Enc, F.Packet);
+			TRecv += Lap(T);
 			if (Err == AVERROR(EAGAIN) || Err == AVERROR_EOF)
 				return true;
 			if (Err < 0)
@@ -596,8 +721,12 @@ namespace MMVid
 			}
 			Api.av_packet_rescale_ts(F.Packet, F.Enc->time_base, F.Stream->time_base);
 			F.Packet->stream_index = F.Stream->index;
-			Err = Api.av_interleaved_write_frame(F.Out, F.Packet);
+			{
+				std::lock_guard<std::mutex> M(F.Mux);
+				Err = Api.av_interleaved_write_frame(F.Out, F.Packet);
+			}
 			Api.av_packet_unref(F.Packet);
+			TDisk += Lap(T);
 			if (Err < 0)
 				return Fail(F, L"writing failed: " + ErrText(Err));
 		}
@@ -614,7 +743,10 @@ namespace MMVid
 				return Fail(F, L"sound encoding failed: " + ErrText(Err));
 			Api.av_packet_rescale_ts(F.APacket, F.AEnc->time_base, F.AStream->time_base);
 			F.APacket->stream_index = F.AStream->index;
-			Err = Api.av_interleaved_write_frame(F.Out, F.APacket);
+			{
+				std::lock_guard<std::mutex> M(F.Mux);
+				Err = Api.av_interleaved_write_frame(F.Out, F.APacket);
+			}
 			Api.av_packet_unref(F.APacket);
 			if (Err < 0)
 				return Fail(F, L"writing the sound failed: " + ErrText(Err));
@@ -692,7 +824,12 @@ namespace MMVid
 		F.AEnc->time_base = AVRational{ 1, AudioRate };
 		F.AEnc->sample_fmt = Ext == L"mp4" ? AV_SAMPLE_FMT_FLTP : (Ext == L"mov" ? AV_SAMPLE_FMT_S32 : AV_SAMPLE_FMT_S16);
 		if (Ext == L"mp4")
+		{
+			// (the fast coder: at 320 kbit/s no different to hear, and under
+			// half the time of the default on the writer's thread)
 			F.AEnc->bit_rate = 320000;
+			Api.av_opt_set(F.AEnc->priv_data, "aac_coder", "fast", 0);
+		}
 		if (Global)
 			F.AEnc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
 		int Err = Api.avcodec_open2(F.AEnc, C, nullptr);
@@ -747,6 +884,8 @@ namespace MMVid
 			Api.av_frame_free(&F.Frame);
 		if (F.Src)
 			Api.av_frame_free(&F.Src);
+		if (F.Hw)
+			Api.av_frame_free(&F.Hw);
 		if (F.Packet)
 			Api.av_packet_free(&F.Packet);
 		if (F.AEnc)
@@ -811,11 +950,15 @@ namespace MMVid
 		Err = Api.avformat_write_header(F.Out, nullptr);
 		if (Err < 0)
 			return Fail(F, L"could not write the file's header: " + ErrText(Err));
-		// sound that came before the file was there
-		if (AudioFile == &F && !AudioWait.empty())
+		// the sound thread takes the sound from here (what came before the
+		// file was there is still waiting for it)
+		if (AudioFile == &F)
 		{
-			FeedAudio(F, AudioWait.data(), AudioWait.size());
-			AudioWait.clear();
+			{
+				std::lock_guard<std::mutex> L(Lock);
+				SoundFile = &F;
+			}
+			SoundWake.notify_all();
 		}
 
 		// The picture as read: RGBA, bottom-up (turned over by reading it with
@@ -852,6 +995,8 @@ namespace MMVid
 		F.Frame->height = EH;
 		if (Api.av_frame_get_buffer(F.Frame, 0) < 0)
 			return Fail(F, L"out of memory");
+		if (F.Enc->hw_frames_ctx && !(F.Hw = Api.av_frame_alloc()))
+			return Fail(F, L"out of memory");
 		F.W = W;
 		F.H = H;
 		return true;
@@ -867,6 +1012,7 @@ namespace MMVid
 		int W = 0, H = 0;
 		uint8_t* RGBA = nullptr;
 		bool Alpha = false;
+		bool Yuv = false;     // NV12 already, rows top-down (made on the graphics card: MMGpuYuv...)
 		int Repeat = 1;       // frames of the file this picture fills (a live recording's slow frames)
 	};
 
@@ -885,6 +1031,38 @@ namespace MMVid
 		wcsncpy(Counts.LastError, Msg.c_str(), 511);
 		Counts.LastError[511] = 0;
 		return false;
+	}
+
+	// An NV12 picture (EW x EH, rows top-down) into the frame the encoder
+	// takes: as it is, or its chroma pulled apart into two planes.
+	static bool PutYuv(FFile& F, const uint8_t* Nv12)
+	{
+		const int EW = F.Frame->width, EH = F.Frame->height;
+		const uint8_t* Uv = Nv12 + (size_t)EW * EH;
+		for (int y = 0; y < EH; y++)
+			memcpy(F.Frame->data[0] + (size_t)y * F.Frame->linesize[0], Nv12 + (size_t)y * EW, EW);
+		if (F.Pix == AV_PIX_FMT_NV12)
+		{
+			for (int y = 0; y < EH / 2; y++)
+				memcpy(F.Frame->data[1] + (size_t)y * F.Frame->linesize[1], Uv + (size_t)y * EW, EW);
+			return true;
+		}
+		if (F.Pix == AV_PIX_FMT_YUV420P)
+		{
+			for (int y = 0; y < EH / 2; y++)
+			{
+				const uint8_t* In = Uv + (size_t)y * EW;
+				uint8_t* U = F.Frame->data[1] + (size_t)y * F.Frame->linesize[1];
+				uint8_t* V = F.Frame->data[2] + (size_t)y * F.Frame->linesize[2];
+				for (int x = 0; x < EW / 2; x++)
+				{
+					U[x] = In[x * 2];
+					V[x] = In[x * 2 + 1];
+				}
+			}
+			return true;
+		}
+		return Fail(F, L"the encoder takes no 4:2:0 picture");
 	}
 
 	static void WriteFrame(FJob& J)
@@ -906,22 +1084,42 @@ namespace MMVid
 			Fail(F, L"the window changed size during the take");
 			return;
 		}
+		auto T = std::chrono::steady_clock::now();
 		if (Api.av_frame_make_writable(F.Frame) < 0)
 		{
 			Fail(F, L"out of memory");
 			return;
 		}
-		F.Src->format = AV_PIX_FMT_RGBA;
-		F.Src->width = F.Frame->width;
-		F.Src->height = F.Frame->height;
-		F.Src->data[0] = J.RGBA + (size_t)(J.H - 1) * J.W * 4;
-		F.Src->linesize[0] = -J.W * 4;
-		if (Api.sws_scale_frame(F.Sws, F.Frame, F.Src) < 0)
+		if (J.Yuv)
 		{
-			Fail(F, L"colour conversion failed");
-			return;
+			if (!PutYuv(F, J.RGBA))
+				return;
 		}
-		if (F.Next == 0)
+		else
+		{
+			F.Src->format = AV_PIX_FMT_RGBA;
+			F.Src->width = F.Frame->width;
+			F.Src->height = F.Frame->height;
+			F.Src->data[0] = J.RGBA + (size_t)(J.H - 1) * J.W * 4;
+			F.Src->linesize[0] = -J.W * 4;
+			if (Api.sws_scale_frame(F.Sws, F.Frame, F.Src) < 0)
+			{
+				Fail(F, L"colour conversion failed");
+				return;
+			}
+		}
+		if (F.Next == 0 && J.Yuv)
+		{
+			// (the level going in: its luma, back on the 0-255 scale)
+			double Sum = 0.0;
+			size_t N = 0;
+			for (int y = 0; y < F.Frame->height; y += 7)
+				for (int x = 0; x < F.Frame->width; x += 7, N++)
+					Sum += F.Frame->data[0][(size_t)y * F.Frame->linesize[0] + x];
+			F.OutMean = N ? Sum / N : 0.0;
+			F.InMean = (F.OutMean - 16.0) * 255.0 / 219.0;
+		}
+		else if (F.Next == 0)
 		{
 			// The first frame's average level before and after the colour
 			// conversion, for the take's report: a black file with a picture
@@ -946,12 +1144,32 @@ namespace MMVid
 				}
 			F.OutMean = N ? Sum / N : 0.0;
 		}
+		TPrep += Lap(T);
+		TFrames++;
+		// VA-API: onto one of the card's surfaces
+		AVFrame* Send = F.Frame;
+		if (F.Hw)
+		{
+			int Err = Api.av_hwframe_get_buffer(F.Enc->hw_frames_ctx, F.Hw, 0);
+			if (Err >= 0)
+				Err = Api.av_hwframe_transfer_data(F.Hw, F.Frame, 0);
+			if (Err < 0)
+			{
+				Api.av_frame_unref(F.Hw);
+				Fail(F, L"the picture could not go to the graphics card: " + ErrText(Err));
+				return;
+			}
+			Send = F.Hw;
+			TSend += Lap(T);   // (the upload counts as handing it over)
+		}
 		// (the encoder keeps its own reference: the same picture can go again
 		// under the next number, converted once)
 		for (int r = 0; r < (J.Repeat > 0 ? J.Repeat : 1); r++)
 		{
-			F.Frame->pts = F.Next++;
-			const int Err = Api.avcodec_send_frame(F.Enc, F.Frame);
+			Send->pts = F.Next++;
+			T = std::chrono::steady_clock::now();
+			const int Err = Api.avcodec_send_frame(F.Enc, Send);
+			TSend += Lap(T);
 			if (Err < 0)
 			{
 				Fail(F, L"encoding failed: " + ErrText(Err));
@@ -960,6 +1178,8 @@ namespace MMVid
 			if (!WritePackets(F))
 				return;
 		}
+		if (F.Hw)
+			Api.av_frame_unref(F.Hw);
 		std::lock_guard<std::mutex> L(Lock);
 		Counts.Written++;
 	}
@@ -968,6 +1188,13 @@ namespace MMVid
 
 	static void FinishFiles()
 	{
+		// every sound pushed by now encoded, and the file the sound thread's no more
+		{
+			std::unique_lock<std::mutex> L(Lock);
+			SoundWake.notify_all();
+			SoundIdle.wait(L, [] { return !SoundBusy && (!SoundFile || AudioStage.empty()); });
+			SoundFile = nullptr;
+		}
 		std::wstring R;
 		for (auto& P : Files)
 		{
@@ -984,25 +1211,59 @@ namespace MMVid
 			delete F;
 		}
 		Files.clear();
+		if (TFrames > 0)
+		{
+			const double K = 1000.0 / (double)TFrames;
+			wchar_t Line[256];
+			swprintf(Line, 256, L"; writer per frame: colours %.1f ms, into the encoder %.1f ms, out of it %.1f ms, to disk %.1f ms; sound on its own thread %.1f ms",
+				TPrep * K, TSend * K, TRecv * K, TDisk * K, TSound * K);
+			R += Line;
+		}
+		TPrep = TSend = TRecv = TDisk = TSound = 0.0;
+		TFrames = 0;
 		AudioFile = nullptr;
 		AudioTaken = false;
-		AudioWait.clear();
 		std::lock_guard<std::mutex> L(Lock);
 		AudioRate = 0;
 		AudioStage.clear();
 		Report = R;
 	}
 
+	// The sound thread: the take's sound, as it is pushed, encoded into its
+	// file once that file's header is written.
+	static void SoundRun()
+	{
+		for (;;)
+		{
+			std::vector<float> Sound;
+			FFile* F;
+			{
+				std::unique_lock<std::mutex> L(Lock);
+				SoundWake.wait(L, [] { return SoundQuit || (SoundFile && !AudioStage.empty()); });
+				if (!SoundFile || AudioStage.empty())
+					return;   // quitting, nothing to do
+				Sound.swap(AudioStage);
+				F = SoundFile;
+				SoundBusy = true;
+			}
+			MMCap::KeepPriority();
+			auto T = std::chrono::steady_clock::now();
+			FeedAudio(*F, Sound.data(), Sound.size());
+			TSound += Lap(T);
+			{
+				std::lock_guard<std::mutex> L(Lock);
+				SoundBusy = false;
+			}
+			SoundIdle.notify_all();
+		}
+	}
+
 	static void Run()
 	{
-#ifdef _WIN32
-		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#endif
 		for (;;)
 		{
 			FJob J;
 			bool Finish = false;
-			std::vector<float> Sound;
 			{
 				std::unique_lock<std::mutex> L(Lock);
 				WorkReady.wait(L, [] { return Stopping || Finishing || !Jobs.empty(); });
@@ -1019,23 +1280,15 @@ namespace MMVid
 					Jobs.front().RGBA = nullptr;
 					Jobs.pop_front();
 				}
-				Sound.swap(AudioStage);
 				Busy = true;
 			}
 			SpaceFree.notify_all();
+			MMCap::KeepPriority();
 			const auto T0 = std::chrono::steady_clock::now();
 			if (!Finish)
 			{
 				WriteFrame(J);
 				MMCap::FreeFrame(J.RGBA);
-			}
-			// the sound pushed meanwhile, into its file (or kept till it is there)
-			if (!Sound.empty())
-			{
-				if (AudioFile)
-					FeedAudio(*AudioFile, Sound.data(), Sound.size());
-				else
-					AudioWait.insert(AudioWait.end(), Sound.begin(), Sound.end());
 			}
 			if (Finish)
 				FinishFiles();
@@ -1109,7 +1362,7 @@ namespace MMVid
 			if (X)
 				Api.avcodec_free_context(&X);
 			if (!Ok && (Format == MMCap::FMT_H264_AMF || Format == MMCap::FMT_HEVC_AMF || Format == MMCap::FMT_AV1_AMF))
-				Why = (Format == MMCap::FMT_AV1_AMF ? L"it needs an AMD card that encodes AV1 (RX 7000 or later) and its driver - " :
+				Why = (Format == MMCap::FMT_AV1_AMF ? L"it needs an AMD card that encodes AV1 (RX 7000 or later) and its driver; Intel Arc makes AV1 only on Linux - " :
 					L"it needs an AMD graphics card and its driver - ") + Why;
 			else if (!Ok && (Format == MMCap::FMT_H264_MF || Format == MMCap::FMT_HEVC_MF))
 #ifdef _WIN32
@@ -1117,6 +1370,13 @@ namespace MMVid
 					L"Windows has no H.264 encoder here - ") + Why;
 #else
 				Why = L"it is made by Windows itself, so only on Windows (on Linux: the NVIDIA or AMD one, or MPEG-4)";
+#endif
+			else if (!Ok && IsVaapi(Format))
+#ifdef _WIN32
+				Why = L"it is made through VA-API, so only on Linux (on Windows: the NVIDIA or AMD one, H.264 and H.265 through Windows, or MPEG-4)";
+#else
+				Why = (Format == MMCap::FMT_AV1_VAAPI ? L"it needs an AMD or Intel card that encodes AV1 (AMD RX 7000, Intel Arc or later) and its VA-API driver - " :
+					L"it needs an AMD or Intel graphics card and its VA-API driver - ") + Why;
 #endif
 			else if (!Ok && Format >= MMCap::FMT_H264_NVENC && Format <= MMCap::FMT_AV1_NVENC)
 			{
@@ -1151,12 +1411,18 @@ namespace MMVid
 		Fmt = Format;
 		Quality = Q;
 		Fps = FramesPerSecond > 0.0 ? FramesPerSecond : 60.0;
-		NumThreads = Threads > 16 ? 16 : Threads;
+		const int Most = MMCap::FullPower() ? 64 : 16;
+		NumThreads = Threads > Most ? Most : Threads;
 		MaxJobs = MaxQueued < 2 ? 2 : MaxQueued;
 		Stopping = false;
 		Finishing = false;
 		if (!Writer.joinable())
 			Writer = std::thread(Run);
+		if (!Sounder.joinable())
+		{
+			SoundQuit = false;
+			Sounder = std::thread(SoundRun);
+		}
 	}
 
 	void SetFps(double FramesPerSecond)
@@ -1166,15 +1432,9 @@ namespace MMVid
 			Fps = FramesPerSecond;
 	}
 
-	bool Queue(const wchar_t* File, int Width, int Height, uint8_t* RGBA, bool Alpha, int Repeat, bool NoWait)
+	static bool Push(FJob& J, bool NoWait)
 	{
-		FJob J;
-		J.Alpha = Alpha;
-		J.Repeat = Repeat;
-		J.File = File;
-		J.W = Width;
-		J.H = Height;
-		J.RGBA = RGBA;
+		uint8_t* RGBA = J.RGBA;
 		{
 			std::unique_lock<std::mutex> L(Lock);
 			if (!Writer.joinable())
@@ -1201,10 +1461,28 @@ namespace MMVid
 		return true;
 	}
 
-	void SetCompact(bool On)
+	bool Queue(const wchar_t* File, int Width, int Height, uint8_t* RGBA, bool Alpha, int Repeat, bool NoWait)
 	{
-		std::lock_guard<std::mutex> L(Lock);
-		Compact = On;
+		FJob J;
+		J.Alpha = Alpha;
+		J.Repeat = Repeat;
+		J.File = File;
+		J.W = Width;
+		J.H = Height;
+		J.RGBA = RGBA;
+		return Push(J, NoWait);
+	}
+
+	bool QueueYuv(const wchar_t* File, int Width, int Height, uint8_t* Nv12, int Repeat, bool NoWait)
+	{
+		FJob J;
+		J.Yuv = true;
+		J.Repeat = Repeat;
+		J.File = File;
+		J.W = Width;
+		J.H = Height;
+		J.RGBA = Nv12;
+		return Push(J, NoWait);
 	}
 
 	void SetLive(bool On)
@@ -1248,8 +1526,14 @@ namespace MMVid
 		}
 		WorkReady.notify_all();
 		Writer.join();
-		std::lock_guard<std::mutex> L(Lock);
-		Stopping = false;
+		{
+			std::lock_guard<std::mutex> L(Lock);
+			Stopping = false;
+			SoundQuit = true;
+		}
+		SoundWake.notify_all();
+		if (Sounder.joinable())
+			Sounder.join();
 	}
 
 	void AddStats(MMCap::FStats& S)
@@ -1315,7 +1599,11 @@ MMV_EXPORT void MMVidAudioPush(const float* Samples, int Frames)
 {
 	if (!Samples || Frames <= 0)
 		return;
-	std::lock_guard<std::mutex> L(MMVid::Lock);
-	if (MMVid::AudioRate > 0)
+	{
+		std::lock_guard<std::mutex> L(MMVid::Lock);
+		if (MMVid::AudioRate <= 0)
+			return;
 		MMVid::AudioStage.insert(MMVid::AudioStage.end(), Samples, Samples + (size_t)Frames * 2);
+	}
+	MMVid::SoundWake.notify_one();
 }

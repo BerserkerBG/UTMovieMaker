@@ -708,7 +708,7 @@ class UOpenGLRenderDevice : public URenderDevice {
 	BYTE  GammaMode;             // 0 Competitive (curve only, as Vulkan and D3D11), 1 OpenGL (stock: scale, then curve), 2 Balanced (half OpenGL's, half Competitive's)
 	INT   MeshDetail;            // meshes at full detail: 0 off, 1 pawns and what they carry, 2 every mesh (MM_ActorHook.cpp)
 	FLOAT PawnBrightness;        // pawns and what they carry lit this many times brighter (MM_ActorHook.cpp)
-	UBOOL DemoPauseMouse;        // in a window, the mouse stays with a paused demo (MM_Device.cpp)
+	UBOOL DemoPauseMouse;        // in a window, the mouse stays with a paused demo (MM_Time.cpp)
 	UBOOL ScreenFlashes;         // the view's flashes (hits, pickups, firing) and its zone's colour (water, slime, lava) over the world
 	INT   SSAAFactor;            // supersampling, the scale per axis: 1 off, 2-4 (3 and 4 need the GL3 path); with any AntiAliasingMode
 	FLOAT FrameLimit;            // paced frame limiter, frames per second, 0 off
@@ -835,6 +835,7 @@ class UOpenGLRenderDevice : public URenderDevice {
 	// Wireframe (MM_Wire.cpp). Kinds: 0 world, 1 mesh/decal, 2 sprite,
 	// 3 first-person weapon, 4 player. See MMWireBegin for the return codes.
 	INT   MMWireBegin(INT Kind, DWORD PolyFlags = 0);
+	INT   MMWireDecide(INT Kind, DWORD PolyFlags);   // its wireframe part, shared with MMD3D11
 	void  MMHudLockFrame();
 	UBOOL MMHudScaled(FLOAT Z);
 	DWORD MMHudFlags(DWORD PolyFlags);

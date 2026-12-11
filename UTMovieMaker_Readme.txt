@@ -1,4 +1,4 @@
-UTMovieMaker v100
+UTMovieMaker v101
 =================
 
 UTMovieMaker is made for filming high-quality footage from Unreal
@@ -116,6 +116,9 @@ Movie Maker
   Recording speed (Demos)  Real time (the default): the game never runs
                   faster than the footage itself, which keeps your PC
                   cooler and quieter. Fast as possible: no limit.
+  Use all hardware resources  Records as fast as your computer's hardware
+                  resources can handle. Your computer may feel slower
+                  until the recording ends (off by default).
   Stop recording (Demos)  When the demo ends, when the BersCam camera path
                   ends, after a set length (Length, in seconds), or only
                   when you stop it. Hold adds extra seconds at the end.
@@ -130,13 +133,12 @@ Movie Maker
   Output Format   Video or images. Lossless and near lossless formats
                   keep full quality for editing (MagicYUV, UT Video, FFV1,
                   PNG, ProRes, DNxHR). Small formats (H.264, H.265,
-                  MPEG-4, and NVIDIA's and AMD's on their own cards) make
-                  small files for sharing. H.264 is the default.
+                  MPEG-4, NVIDIA's on NVIDIA cards, AMD/Intel's on AMD
+                  and Intel cards) make small files for sharing. AV1 on
+                  Intel Arc records on Linux only. H.264 is the default.
   Quality         For formats that compress, like JPG and .mp4. Higher =
                   better and bigger (70). Around 90 is hard to tell from
                   lossless.
-  Compress videos Makes .mp4 files smaller at the same quality, but takes
-                  longer to encode. On by default.
   Resolution      The game's resolution, or (Demos only) any size and
                   aspect ratio you choose, for example 4K on a 1440p
                   screen. Type the width and height in the boxes beside it.
@@ -246,8 +248,8 @@ CaptureMinFreeMB in the renderer's settings). At 2560x1440 a PNG frame is
 Render Settings: Video Settings
 -------------------------------
 The MMOpenGL renderer's settings. With another renderer in use the tab is
-locked, with Change beside it: the game restarts and lets you pick the
-renderer.
+locked, with Change Video Renderer in the box at its top: the game
+restarts and asks which renderer to use.
 
  Picture
   Antialiasing    Smooths jagged edges. MSAA = sharper, CMAA2 = faster but
@@ -257,8 +259,8 @@ renderer.
   Supersampling   Renders at a higher resolution and scales down. Smoother
                   edges and textures, at the cost of performance.
   Gamma mode      How the Brightness slider lights the picture. OpenGL =
-                  more contrast, Competitive (the default) = brighter
-                  shadows, Balanced = in between.
+                  more contrast, Competitive = brighter shadows,
+                  Balanced (the default) = in between.
   Gamma offset    Adjusts the brightness set by Gamma mode (0.25). Higher =
                   lighter midtones, lower = darker.
   High mesh detail  Stops distant meshes from losing detail: Pawn meshes
@@ -340,7 +342,8 @@ Render Settings: Audio Settings
 -------------------------------
 The MMOpenAL audio driver's settings: what you hear and what a recording
 saves. With another audio driver in use the tab is locked, with Change
-beside it. While a recording runs the tab is locked.
+Audio Driver in the box at its top. While a recording runs the tab is
+locked.
 
  Stereo
   Mix for         Headphones (the default) = 3D sound that follows where
@@ -604,5 +607,5 @@ Unreal Tournament by Epic Games. The 469 patch and SDK by OldUnreal.
 
 Third-party: FFmpeg (video files, LGPL 2.1 or later), OpenAL Soft (sound,
 as shipped with UT 469), Ogg/Vorbis (Xiph.org), KissFFT, fpng, QOI,
-stb_image and tinyexr (image saving and sky images), GLM, nv-codec-headers
-and the AMF headers (maths, NVIDIA and AMD video encoding).
+stb_image and tinyexr (image saving and sky images), GLM, nv-codec-headers,
+the AMF headers and libva (maths, NVIDIA, AMD and VA-API video encoding).

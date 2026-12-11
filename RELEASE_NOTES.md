@@ -1,6 +1,12 @@
 ## What's new
 
-- DXGI presentation (Win), on by default: MMOpenGL now sends the game's frames to the screen through DirectX instead of OpenGL. Recording and overlay programs work with the game, without changing any NVIDIA setting. It can be switched off in Video Settings.
-- Max frames queued (Video Settings): how many frames the graphics card may have waiting.
-- The spinners next to number boxes now step correctly (for example from 0.10 down to 0.05).
-- Under Wine, the Output Format message now says that the hardware encoders can't be reached, and suggests running UT on Linux natively.
+- Recording is much faster with the small video formats (H.264, H.265, AV1, MPEG-4): the graphics card now converts each frame's colours, NVIDIA's and AMD's encoders use their quicker settings, and the sound is encoded on its own thread. At 1440p this records about 1.8 times as fast.
+- Use all hardware resources (Record tab, off by default): records as fast as your computer's hardware resources can handle. Your computer may feel slower until the recording ends.
+- Compress videos removed: the Quality slider decides how big a video is.
+- Linux: H.264, H.265 and AV1 recording on AMD and Intel graphics cards (VA-API).
+- Output Format: the AMD entries are now AMD/Intel. On Windows they use AMD's encoder, or Windows' own on Intel; on Linux, VA-API.
+- Gamma Mode is Balanced by default.
+- Custom Alpha HUD is off by default.
+- The red box over a locked tab now has Change Video Renderer and Change Audio Driver buttons.
+- Fixed: recordings on Windows came out black with DXGI presentation on.
+- Fixed: the weapon of a player watched in first person no longer swings about in recordings.

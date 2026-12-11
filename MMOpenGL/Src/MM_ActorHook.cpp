@@ -15,8 +15,16 @@
 	and the original is the exported function itself.
 =============================================================================*/
 
+#ifdef MMD3D11
+// (also built into MMD3D11, the Direct3D 11 renderer)
+#include "Precomp.h"
+#include "MMShared.h"
+#define MM_LOG TEXT("MMD3D11")
+#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#define MM_LOG TEXT("MMOpenGL")
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -131,13 +139,13 @@ namespace MMActorHook
 		HMODULE R = GetModuleHandleW(L"Render.dll");
 		if ( !R )
 		{
-			debugf(TEXT("MMOpenGL: Render.dll not found - Alpha Matte cannot tell the actors apart"));
+			debugf(TEXT("%ls: Render.dll not found - Alpha Matte cannot tell the actors apart"), MM_LOG);
 			return 0;
 		}
 		Real = (FDrawMesh)GetProcAddress(R, "?DrawMesh@URender@@QEAAXPEAUFSceneNode@@PEAVAActor@@1PEAVFSpanBuffer@@PEAVAZoneInfo@@AEBVFCoords@@PEAUFVolActorLink@@PEAUFActorLink@@K@Z");
 		if ( !Real )
 		{
-			debugf(TEXT("MMOpenGL: URender::DrawMesh not found - Alpha Matte cannot tell the actors apart"));
+			debugf(TEXT("%ls: URender::DrawMesh not found - Alpha Matte cannot tell the actors apart"), MM_LOG);
 			return 0;
 		}
 		// the jump, as near Render.dll as can be had
@@ -151,7 +159,7 @@ namespace MMActorHook
 		}
 		if ( !Thunk )
 		{
-			debugf(TEXT("MMOpenGL: no room near Render.dll - Alpha Matte cannot tell the actors apart"));
+			debugf(TEXT("%ls: no room near Render.dll - Alpha Matte cannot tell the actors apart"), MM_LOG);
 			return 0;
 		}
 		Thunk[0] = 0x48; Thunk[1] = 0xB8;                       // mov rax, Hook
@@ -188,7 +196,7 @@ namespace MMActorHook
 				(void)Dist;
 			}
 		}
-		debugf(TEXT("MMOpenGL: the actors are told apart (%i calls of DrawMesh in Render.dll) - for Alpha Matte, wireframe and Brighter Pawns"), Sites.Num());
+		debugf(TEXT("%ls: the actors are told apart (%i calls of DrawMesh in Render.dll) - for Alpha Matte, wireframe and Brighter Pawns"), MM_LOG, Sites.Num());
 		GMMActorHookOk = Sites.Num() > 0;
 		return GMMActorHookOk;
 #else
@@ -196,7 +204,7 @@ namespace MMActorHook
 		GotSlot = MMElfGotSlot("Render.so", DrawMeshName);
 		if ( !Real || !GotSlot )
 		{
-			debugf(TEXT("MMOpenGL: URender::DrawMesh not found in Render.so - Alpha Matte cannot tell the actors apart"));
+			debugf(TEXT("%ls: URender::DrawMesh not found in Render.so - Alpha Matte cannot tell the actors apart"), MM_LOG);
 			Real = nullptr;
 			GotSlot = nullptr;
 			return 0;
@@ -205,13 +213,13 @@ namespace MMActorHook
 		void* To = (void*)&Hook;
 		if ( !MMElfWrite(GotSlot, &To, sizeof(To)) )
 		{
-			debugf(TEXT("MMOpenGL: Render.so's call of DrawMesh could not be changed - Alpha Matte cannot tell the actors apart"));
+			debugf(TEXT("%ls: Render.so's call of DrawMesh could not be changed - Alpha Matte cannot tell the actors apart"), MM_LOG);
 			GotSlot = nullptr;
 			return 0;
 		}
 		Sites.AddItem((BYTE*)GotSlot);
 		Was.AddItem(0);
-		debugf(TEXT("MMOpenGL: the actors are told apart (Render.so's calls of DrawMesh) - for Alpha Matte, wireframe and Brighter Pawns"));
+		debugf(TEXT("%ls: the actors are told apart (Render.so's calls of DrawMesh) - for Alpha Matte, wireframe and Brighter Pawns"), MM_LOG);
 		GMMActorHookOk = 1;
 		return 1;
 #endif
@@ -320,4 +328,19 @@ FTransTexture** MMPawnLightPoly(FTransTexture** Pts, INT NumPts, DWORD PolyFlags
 		LitPts[i] = &Lit[i];
 	}
 	return LitPts;
+}
+
+// MOVIEDETAIL [0|1|2]: meshes at full detail while an effect is at work
+// (UTMovieMaker), whatever MeshDetail says; counts only while a demo
+// plays. Without a number: what is on.
+UBOOL MMDetailExec(const TCHAR* Cmd, FOutputDevice& Ar, INT MeshDetail)
+{
+	if ( !ParseCommand(&Cmd, TEXT("MOVIEDETAIL")) )
+		return 0;
+	while ( *Cmd == ' ' )
+		Cmd++;
+	if ( *Cmd >= '0' && *Cmd <= '9' )
+		GMMDetailForce = Clamp(appAtoi(Cmd), 0, 2);
+	Ar.Logf(TEXT("%ls: mesh detail %i (asked %i, set %i), %i mesh triangles in the last frame"), MM_LOG, GMMDetail, GMMDetailForce, MeshDetail, GMMMeshTrisLast);
+	return 1;
 }

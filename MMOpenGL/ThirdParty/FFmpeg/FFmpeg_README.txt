@@ -25,7 +25,11 @@ headers of AMD's AMF SDK (MIT licence, https://github.com/GPUOpen-LibrariesAndSD
 amf/public/include); the encoder itself is AMD's driver (amfrt64.dll on
 Windows, libamfrt64.so.1 on Linux), loaded only when an AMD format is
 used. NVENC likewise loads NVIDIA's driver library. Media Foundation
-(Windows only) is Windows' own.
+(Windows only) is Windows' own. VA-API (Linux only) is built against
+libva 2.14 (MIT licence, https://github.com/intel/libva), so it runs with
+the system's libva 2.14 or later; libva 2.22 comes with MMOpenGL for
+systems without one (System/MMOpenGL/libva_LICENSE.txt). The encoder
+itself is the system's VA driver (Mesa's for AMD, Intel's).
 
 Windows, built on Linux with the MinGW-w64 GCC 13 cross compiler:
 
@@ -51,8 +55,8 @@ Linux, built with GCC 12 on Ubuntu 22.04 (glibc 2.35, as the game):
     --disable-debug --disable-network --disable-autodetect \
     --enable-pthreads --disable-everything \
     --disable-avdevice --disable-avfilter --disable-swresample \
-    --disable-postproc --enable-ffnvcodec --enable-nvenc --enable-amf \
-    --enable-encoder=magicyuv,utvideo,ffv1,prores_ks,dnxhd,h264_nvenc,hevc_nvenc,av1_nvenc,h264_amf,hevc_amf,av1_amf,mpeg4,aac,pcm_s16le,pcm_s24le,flac \
+    --disable-postproc --enable-ffnvcodec --enable-nvenc --enable-amf --enable-vaapi \
+    --enable-encoder=magicyuv,utvideo,ffv1,prores_ks,dnxhd,h264_nvenc,hevc_nvenc,av1_nvenc,h264_amf,hevc_amf,av1_amf,h264_vaapi,hevc_vaapi,av1_vaapi,mpeg4,aac,pcm_s16le,pcm_s24le,flac \
     --enable-muxer=avi,mov,matroska,mp4 --enable-protocol=file \
     --extra-cflags="-I<AMF include folder, as AMF/...>" \
     --extra-ldflags="-static-libgcc"

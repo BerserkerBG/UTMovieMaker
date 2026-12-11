@@ -13,10 +13,28 @@
 	Faces themselves are filled with the background colour and offset back
 	(MMWireBegin), so lines behind them are hidden. Meshes draw their own
 	edges, or quads worked out here with QUADS=1.
+
+	Shared with MMD3D11 (the outlines, the quads, how each draw is made:
+	MMWireDecide); the state each renderer sets itself (MMWireSet), and the
+	wire layer behind the scenes is MMOpenGL's only.
 =============================================================================*/
 
+#ifdef MMD3D11
+#include "Precomp.h"
+#include "MMD3D11RenderDevice.h"
+#include "MMShared.h"
+#define MM_DEVICE UMMD3D11RenderDevice
+#define MM_LINE3D(F, C, Fl, A, B) Draw3DLine(F, C, Fl, A, B)
+#define MM_CAN_LINE 1
+#define MM_FLUSH() DrawBatches()
+#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#define MM_DEVICE UOpenGLRenderDevice
+#define MM_LINE3D(F, C, Fl, A, B) (this->*m_pDraw3DLine)(F, C, Fl, A, B)
+#define MM_CAN_LINE (m_pDraw3DLine != nullptr)
+#define MM_FLUSH() FlushDrawBuffers()
+#endif
 #include <vector>
 #include <map>
 #include <array>
@@ -51,7 +69,7 @@ UBOOL MMWireHasEdges()
 }
 
 // A drawn map polygon's node, for the wireframe's lines.
-void UOpenGLRenderDevice::MMWireCollect(FSceneNode* InFrame, FSurfaceInfo& Surface, FSurfaceFacet& Facet)
+void MM_DEVICE::MMWireCollect(FSceneNode* InFrame, FSurfaceInfo& Surface, FSurfaceFacet& Facet)
 {
 	using namespace MMWire;
 	if ( InFrame != Frame && Frame )
@@ -97,13 +115,13 @@ void UOpenGLRenderDevice::MMWireCollect(FSceneNode* InFrame, FSurfaceInfo& Surfa
 }
 
 // The lines of the scene node so far: worked out and drawn (see the top).
-void UOpenGLRenderDevice::MMWireFlush()
+void MM_DEVICE::MMWireFlush()
 {
 	using namespace MMWire;
 	FSceneNode* F = Frame;
 	Frame = nullptr;
 	Nodes.clear();
-	if ( !F || Edges.empty() || !m_pDraw3DLine )
+	if ( !F || Edges.empty() || !MM_CAN_LINE )
 	{
 		Edges.clear();
 		return;
@@ -163,7 +181,7 @@ void UOpenGLRenderDevice::MMWireFlush()
 			{
 				const FEdge& E = Edges[RunE];
 				FPlane Col(E.C.R / 255.f, E.C.G / 255.f, E.C.B / 255.f, 1.f);
-				(this->*m_pDraw3DLine)(F, Col, LineFlags, L.O + L.D * RunA, L.O + L.D * RunB);
+				MM_LINE3D(F, Col, LineFlags, L.O + L.D * RunA, L.O + L.D * RunB);
 			}
 			RunE = -1;
 		};
@@ -208,7 +226,7 @@ void UOpenGLRenderDevice::MMWireFlush()
 		EndRun();
 	}
 	Edges.clear();
-	FlushDrawBuffers();
+	MM_FLUSH();
 }
 
 /*-----------------------------------------------------------------------------
@@ -256,10 +274,10 @@ namespace MMQuad
 	static inline FUV UVOf(const FTransTexture& P) { return ((FUV)Bits(P.U) << 32) | (FUV)Bits(P.V); }
 }
 
-void UOpenGLRenderDevice::MMWireMeshLines(const FSceneNode* InFrame, const FTransTexture* Pts, INT NumPts, UBOOL bTriangles, const FTextureInfo* Info)
+void MM_DEVICE::MMWireMeshLines(const FSceneNode* InFrame, const FTransTexture* Pts, INT NumPts, UBOOL bTriangles, const FTextureInfo* Info)
 {
 	using namespace MMQuad;
-	if ( !InFrame || !Pts || NumPts < 3 || !m_pDraw3DLine )
+	if ( !InFrame || !Pts || NumPts < 3 || !MM_CAN_LINE )
 		return;
 	FSceneNode* F = const_cast<FSceneNode*>(InFrame);
 	// a point: its place on the texture and in the level, exactly (the same
@@ -397,8 +415,8 @@ void UOpenGLRenderDevice::MMWireMeshLines(const FSceneNode* InFrame, const FTran
 	MMWireSet(1, 0, 0);
 	FPlane Col(1.f, 1.f, 1.f, 1.f);
 	for ( const auto& D : Draw )
-		(this->*m_pDraw3DLine)(F, Col, LINE_DepthCued, V[D.first].TransformPointBy(F->Uncoords), V[D.second].TransformPointBy(F->Uncoords));
-	FlushDrawBuffers();
+		MM_LINE3D(F, Col, LINE_DepthCued, V[D.first].TransformPointBy(F->Uncoords), V[D.second].TransformPointBy(F->Uncoords));
+	MM_FLUSH();
 }
 
 /*-----------------------------------------------------------------------------
@@ -422,6 +440,8 @@ UBOOL  GMMWireStrip = 0;
 FPlane GMMWireLine(1.0f, 1.0f, 1.0f, 0.0f);
 FPlane GMMWireBack(0.0f, 0.0f, 0.0f, 1.0f);
 FLOAT  GMMWireWidth = 2.0f;
+
+#ifndef MMD3D11
 
 // GL state last set by MMWireSet.
 static UBOOL GMMWLine = 0, GMMWOffset = 0;
@@ -512,9 +532,11 @@ UBOOL MMWireColourIs(INT Colour)
 	return GMMWColour == Colour;
 }
 
+#endif
+
 // Mesh kind: 3 first-person weapon, 4 a player or the weapon he holds, 1 any
 // other mesh.
-INT UOpenGLRenderDevice::MMMeshKind(const FTextureInfo& Info)
+INT MM_DEVICE::MMMeshKind(const FTextureInfo& Info)
 {
 	if ( GUglyHackFlags & HACKFLAGS_NoNearZ )
 		return 3;
@@ -547,6 +569,8 @@ INT UOpenGLRenderDevice::MMMeshKind(const FTextureInfo& Info)
 		return 1;
 	return 4;
 }
+
+#ifndef MMD3D11
 
 // How the next draw is made:
 //   0 skipped, 1 normally,
@@ -581,6 +605,15 @@ INT UOpenGLRenderDevice::MMWireBegin(INT Kind, DWORD PolyFlags)
 		MMWireSet(0, (Draw && GMMMatteCol.W > 0.5f) ? 3 : 0, 0);
 		return Draw;
 	}
+	return MMWireDecide(Kind, PolyFlags);
+}
+
+#endif
+
+// MMWireBegin's part for a wireframe frame (and the wire layer), with its
+// return codes; the state set through MMWireSet.
+INT MM_DEVICE::MMWireDecide(INT Kind, DWORD PolyFlags)
+{
 	if ( !GMMWireNow )
 		return 1;
 	// No sprites, and nothing seen through child scene nodes.
@@ -619,6 +652,8 @@ INT UOpenGLRenderDevice::MMWireBegin(INT Kind, DWORD PolyFlags)
 	return Kind == 0 ? 3 : 2;
 }
 
+#ifndef MMD3D11
+
 // Polygon mode and offset put back as MMWireSet last set them (after a draw
 // of MM_Background.cpp's own that changed them).
 void UOpenGLRenderDevice::MMWireStateBack()
@@ -637,10 +672,14 @@ void UOpenGLRenderDevice::MMWireStateBack()
 	}
 }
 
-void UOpenGLRenderDevice::MMWireSecond()
+#endif
+
+void MM_DEVICE::MMWireSecond()
 {
 	MMWireSet(1, GMMWireLine.W > 0.5f ? 1 : 0, 0);
 }
+
+#ifndef MMD3D11
 
 // How a BSP surface goes into the wire layer, decided as MMWireBegin
 // decides it for a wireframe frame: 3 filled with the background colour and
@@ -745,3 +784,5 @@ void UOpenGLRenderDevice::MMWireFrameBegin(FSceneNode* Frame)
 	GMMWireNow = 1;
 	MMWireSet(1, GMMWireLine.W > 0.5f ? 1 : 0, 0);
 }
+
+#endif

@@ -14,6 +14,7 @@
 #include <windows.h>
 #endif
 
+#include <atomic>
 #include <condition_variable>
 #include <string>
 #include <vector>
@@ -63,14 +64,14 @@ namespace MMCap
 
 	const wchar_t* Extension(int Format)
 	{
-		static const wchar_t* E[] = { L"png", L"qoi", L"jpg", L"tga", L"bmp", L"avi", L"avi", L"mkv", L"mov", L"mov", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4" };
+		static const wchar_t* E[] = { L"png", L"qoi", L"jpg", L"tga", L"bmp", L"avi", L"avi", L"mkv", L"mov", L"mov", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4", L"mp4" };
 		return (Format >= 0 && Format < FMT_MAX) ? E[Format] : L"png";
 	}
 
 	const wchar_t* Name(int Format)
 	{
 		static const wchar_t* N[] = { L"PNG", L"QOI", L"JPG", L"TGA", L"BMP", L"MagicYUV", L"UTVideo", L"FFV1", L"ProRes", L"DNxHR", L"H264_NVENC", L"HEVC_NVENC", L"AV1_NVENC",
-			L"MPEG4", L"H264_MF", L"HEVC_MF", L"H264_AMF", L"HEVC_AMF", L"AV1_AMF" };
+			L"MPEG4", L"H264_MF", L"HEVC_MF", L"H264_AMF", L"HEVC_AMF", L"AV1_AMF", L"H264_VAAPI", L"HEVC_VAAPI", L"AV1_VAAPI" };
 		return (Format >= 0 && Format < FMT_MAX) ? N[Format] : L"PNG";
 	}
 
@@ -384,10 +385,6 @@ namespace MMCap
 
 	static void Worker()
 	{
-#ifdef _WIN32
-		// Below the game and the rest of the desktop: encoding waits, they do not.
-		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#endif
 		for (;;)
 		{
 			FJob J;
@@ -402,6 +399,9 @@ namespace MMCap
 				Busy++;
 			}
 			SpaceFree.notify_all();
+			// below the game and the rest of the desktop (encoding waits,
+			// they do not), unless the take is at full power
+			KeepPriority();
 
 			auto T0 = std::chrono::steady_clock::now();
 			std::vector<uint8_t> Out;
@@ -454,8 +454,8 @@ namespace MMCap
 			int C = Cores();
 			NumThreads = C > 2 ? C - 1 : 1;
 		}
-		if (NumThreads > 32)
-			NumThreads = 32;
+		if (NumThreads > (FullPower() ? 64 : 32))
+			NumThreads = FullPower() ? 64 : 32;
 		// Another number of threads than are running: those finish first.
 		if (!Workers.empty() && (int)Workers.size() != NumThreads)
 			Stop();
@@ -506,8 +506,8 @@ namespace MMCap
 	{
 		if (Threads < 1)
 			Threads = 1;
-		if (Threads > 32)
-			Threads = 32;
+		if (Threads > 64)
+			Threads = 64;
 		if (Threads == 1 || N < 65536)
 		{
 			Work(0, N, Ctx);
@@ -705,6 +705,55 @@ namespace MMCap
 	}
 
 	/*-------------------------------------------------------------------------
+		Full power (THREADS=ALL): the writer threads at normal priority, as
+		many as the processor has, and on Windows the process kept out of
+		power throttling (EcoQoS: Windows 11 puts a window in the background
+		on the slower cores). Otherwise the writers run below the game.
+	-------------------------------------------------------------------------*/
+
+	static std::atomic<int> FullOn{ 0 };
+
+	bool FullPower()
+	{
+		return FullOn.load() != 0;
+	}
+
+	void SetFullPower(bool On)
+	{
+		const int Was = FullOn.exchange(On ? 1 : 0);
+#ifdef _WIN32
+		if (Was == (On ? 1 : 0))
+			return;
+		// (SetProcessInformation: Windows 8 and later; ProcessPowerThrottling
+		// is class 4, execution speed bit 1. Control without State: never
+		// throttled; neither: Windows decides again.)
+		typedef BOOL (WINAPI *FSetInfo)(HANDLE, int, void*, DWORD);
+		static FSetInfo Set = (FSetInfo)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+		if (Set)
+		{
+			struct { ULONG Version, ControlMask, StateMask; } S = { 1, On ? 1u : 0u, 0u };
+			Set(GetCurrentProcess(), 4, &S, sizeof(S));
+		}
+#else
+		(void)Was;
+#endif
+	}
+
+	// From each writer thread as it takes a job: its priority as the take wants it.
+	void KeepPriority()
+	{
+#ifdef _WIN32
+		thread_local int Mine = -1;
+		const int Want = FullOn.load();
+		if (Mine != Want)
+		{
+			SetThreadPriority(GetCurrentThread(), Want ? THREAD_PRIORITY_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
+			Mine = Want;
+		}
+#endif
+	}
+
+	/*-------------------------------------------------------------------------
 		A copy out of a buffer the graphics driver has mapped, on a thread of
 		its own: a live recording's frame leaves the game's thread with no
 		copy of its own there (CopyStart, then CopyTake on a later frame).
@@ -715,19 +764,20 @@ namespace MMCap
 	static std::condition_variable CopyWake, CopyDone;
 	static const void*             CopySrc = nullptr;
 	static size_t                  CopyBytes = 0;
+	static size_t                  CopyPitch = 0;      // CopyStartRows: the source's row pitch (0: one block)
+	static size_t                  CopyRow = 0;        // ... and the bytes of a row
+	static int                     CopyRows = 0;
 	static uint8_t*                CopyOut = nullptr;
 	static int                     CopyState = 0;   // 0 idle, 1 copying, 2 done
 	static bool                    CopyQuit = false;
 
 	static void CopyRun()
 	{
-#ifdef _WIN32
-		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);   // the game first
-#endif
 		for (;;)
 		{
 			const void* Src;
-			size_t Bytes;
+			size_t Bytes, Pitch, Row;
+			int Rows;
 			{
 				std::unique_lock<std::mutex> L(CopyLock);
 				CopyWake.wait(L, [] { return CopyQuit || CopyState == 1; });
@@ -735,9 +785,19 @@ namespace MMCap
 					return;
 				Src = CopySrc;
 				Bytes = CopyBytes;
+				Pitch = CopyPitch;
+				Row = CopyRow;
+				Rows = CopyRows;
 			}
+			KeepPriority();   // the game first, unless at full power
 			uint8_t* Out = (uint8_t*)malloc(Bytes);
-			if (Out)
+			if (Out && Pitch)
+			{
+				// rows top-down at Pitch into rows bottom-up (OpenGL's order)
+				for (int y = 0; y < Rows; y++)
+					memcpy(Out + (size_t)(Rows - 1 - y) * Row, (const uint8_t*)Src + (size_t)y * Pitch, Row);
+			}
+			else if (Out)
 				memcpy(Out, Src, Bytes);
 			{
 				std::lock_guard<std::mutex> L(CopyLock);
@@ -761,6 +821,30 @@ namespace MMCap
 			}
 			CopySrc = Src;
 			CopyBytes = Bytes;
+			CopyPitch = 0;
+			CopyOut = nullptr;
+			CopyState = 1;
+		}
+		CopyWake.notify_all();
+		return true;
+	}
+
+	bool CopyStartRows(const void* Src, size_t Pitch, size_t RowBytes, int Rows)
+	{
+		{
+			std::lock_guard<std::mutex> L(CopyLock);
+			if (CopyState != 0)
+				return false;
+			if (!CopyThread.joinable())
+			{
+				CopyQuit = false;
+				CopyThread = std::thread(CopyRun);
+			}
+			CopySrc = Src;
+			CopyBytes = RowBytes * (size_t)Rows;
+			CopyPitch = Pitch;
+			CopyRow = RowBytes;
+			CopyRows = Rows;
 			CopyOut = nullptr;
 			CopyState = 1;
 		}

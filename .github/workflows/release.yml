@@ -91,7 +91,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends gcc-12 g++-12 libpulse-dev nasm pkg-config make unzip
+          sudo apt-get install -y -q --no-install-recommends gcc-12 g++-12 libpulse-dev nasm pkg-config make meson ninja-build unzip
 
       - name: MMOpenGL.so, MMOpenAL.so, FFmpeg
         run: bash ci/build_linux.sh "$RUNNER_TEMP/out/linux"
@@ -147,7 +147,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PRIVATE: ${{ github.event.repository.private }}
         run: |
           bash ci/notes.sh "$V" dist > "$RUNNER_TEMP/notes.md"
           gh release create "$V" dist/*.zip \

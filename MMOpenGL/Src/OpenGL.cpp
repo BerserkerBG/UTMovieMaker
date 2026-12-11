@@ -221,7 +221,7 @@ void UOpenGLRenderDevice::StaticConstructor() {
 	SC_AddFloatConfigParam(TEXT("FrameLimit"), CPP_PROPERTY_LOCAL(FrameLimit), 0.0f);
 	SC_AddIntConfigParam(TEXT("MaxFramesQueued"), CPP_PROPERTY_LOCAL(MaxFramesQueued), 1);
 #endif
-	SC_AddBoolConfigParam(2,  TEXT("ShaderAlphaHUD"), CPP_PROPERTY_LOCAL(ShaderAlphaHUD), 1);
+	SC_AddBoolConfigParam(2,  TEXT("ShaderAlphaHUD"), CPP_PROPERTY_LOCAL(ShaderAlphaHUD), 0);   // MMOpenGL: off by default
 	SC_AddBoolConfigParam(1,  TEXT("UseDrawGouraud469"), CPP_PROPERTY_LOCAL(UseDrawGouraud469), 1);
 	SC_AddBoolConfigParam(0,  TEXT("UseStaticGeometry"), CPP_PROPERTY_LOCAL(UseStaticGeometry), 0);
 #if UTGLR_USES_SCENENODE_HACK

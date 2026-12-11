@@ -114,9 +114,10 @@ extern INT    GMMDetail, GMMDetailForce;   // meshes at full detail: 0 off, 1 pa
 extern INT    GMMMeshTris, GMMMeshTrisLast; // mesh triangles drawn this frame, and in the last
 void MMWhere(class UViewport* V);
 extern UBOOL  GMMOnline;            // a net game, as client or host, and no demo played: no sky image, none of the game's code changed (MM_Time.cpp)
-extern UBOOL  GMMInDemo;            // a demo is being played: the film commands and the actor hook only then (MM_Device.cpp)
+extern UBOOL  GMMInDemo;            // a demo is being played: the film commands and the actor hook only then (MM_Time.cpp)
 UBOOL MMDemoPlaying(class UViewport* V);
-UBOOL MMFilmCommand(const TCHAR* Cmd);
+UBOOL MMFilmCommand(const TCHAR* Cmd);   // (MM_Time.cpp)
+UBOOL MMDetailExec(const TCHAR* Cmd, FOutputDevice& Ar, INT MeshDetail);   // MOVIEDETAIL (MM_ActorHook.cpp)
 extern INT    GMMXRayFrames;
 extern UBOOL  GMMWire;              // MOVIEWIRE 1
 extern UBOOL  GMMWireNow;           // drawing a wireframe world now (frame or layer)
@@ -198,9 +199,17 @@ UBOOL    MMGpuBlurOn();
 void     MMGpuBlurTake(GLuint SrcFbo, INT W, INT H);
 INT      MMGpuBlurCount(const TCHAR* Pass);
 UBOOL    MMGpuBlurAdd(const TCHAR* Pass, GLuint SrcTex, INT W, INT H, UBOOL bConst, const FPlane& Col, FLOAT Weight, const float* ToLinear, const float* Boost, UBOOL bAlpha = 0);
-uint8_t* MMGpuBlurResolve(const TCHAR* Pass, INT& OutW, INT& OutH, FLOAT Gamma, INT Mode, const float* ToLinear, const float* Boost, const float* Y);
+// (bYuv: as NV12, rows top-down, MMGpuYuvBytes - when MMGpuYuvOn)
+uint8_t* MMGpuBlurResolve(const TCHAR* Pass, INT& OutW, INT& OutH, FLOAT Gamma, INT Mode, const float* ToLinear, const float* Boost, const float* Y, UBOOL bYuv = 0);
 void     MMGpuBlurReset();
 UBOOL    MMGpuBlurReadLast(uint8_t* Out, INT W, INT H);   // the frame MMGpuBlurTake kept, read now
+// Pictures for the 4:2:0 video formats turned into NV12 on the card (BT.709
+// limited range, rows top-down, the odd last column and row left out), read
+// into the pack buffer bound (Out null) or into Out.
+UBOOL    MMGpuYuvOn();
+INT      MMGpuYuvBytes(INT W, INT H);
+UBOOL    MMGpuYuvReadLast(INT W, INT H, uint8_t* Out);
+UBOOL    MMGpuYuvReadFbo(GLuint SrcFbo, INT W, INT H, uint8_t* Out);
 void     MMGpuFillOff();
 
 /*-----------------------------------------------------------------------------

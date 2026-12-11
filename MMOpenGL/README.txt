@@ -36,9 +36,13 @@ from the graphics card, encoding on several threads:
   Images          PNG, QOI, JPG, TGA, BMP
   Lossless video  MagicYUV, UT Video, FFV1
   Editing video   ProRes 4444, DNxHR 444
-  Small video     H.264, H.265 and AV1 on NVIDIA and AMD cards, H.264 and
-                  H.265 through Windows, MPEG-4 on any PC
+  Small video     H.264, H.265 and AV1 on NVIDIA and AMD cards, and on
+                  AMD and Intel cards through VA-API on Linux; H.264 and
+                  H.265 through Windows; MPEG-4 on any PC
 The take's sound from MMOpenAL goes into the video file.
+For the small video formats the graphics card also turns each frame into
+the video's own colours before it is read back, so less data crosses to
+the processor and the encoder gets the frame as it is.
 
 The game runs on the recording's own clock: every frame moves the world by
 exactly one frame of the footage, however long it took to draw, so no

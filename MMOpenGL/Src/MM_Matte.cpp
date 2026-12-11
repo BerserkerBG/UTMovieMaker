@@ -41,10 +41,26 @@
 	Clean plate (MOVIECLEAN 1 GUN=0|1 DECALS=0|1): the frame as the game
 	draws it, without the first-person gun (GUN=1) and decals (DECALS=1).
 	UTMovieMaker leaves the other actors out itself, by their DrawType.
+
+	Shared with MMD3D11, whose scene shader takes the colour the same way;
+	its own are the matte layer's drawing and the clean plate's
+	(MMD3D11Passes.cpp, MMD3D11Layers.cpp).
 =============================================================================*/
 
+#ifdef MMD3D11
+#include "Precomp.h"
+#include "MMD3D11RenderDevice.h"
+#include "MMShared.h"
+#define MM_LOG TEXT("MMD3D11")
+#define MM_DEVICE UMMD3D11RenderDevice
+#define MM_LAYERS_OK 1
+#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#define MM_LOG TEXT("MMOpenGL")
+#define MM_DEVICE UOpenGLRenderDevice
+#define MM_LAYERS_OK (GetContextType() == CONTEXTTYPE_GL3)
+#endif
 
 UBOOL  GMMMatte = 0;            // MOVIEMATTE 1: the frames are drawn as the matte
 UBOOL  GMMMatteBgDrawing = 0;   // a draw into the matte behind the scenes is being made now (MM_Background.cpp, layer 0)
@@ -171,7 +187,7 @@ UBOOL MMMatteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Parse(Cmd, TEXT("GUN="), GMMCleanGun);
 			Parse(Cmd, TEXT("DECALS="), GMMCleanDecals);
 		}
-		Ar.Logf(TEXT("MMOpenGL: clean plate %ls%ls%ls"), GMMClean ? TEXT("on") : TEXT("off"),
+		Ar.Logf(TEXT("%ls: clean plate %ls%ls%ls"), MM_LOG, GMMClean ? TEXT("on") : TEXT("off"),
 			(GMMClean && GMMCleanGun) ? TEXT(", no first-person gun") : TEXT(""),
 			(GMMClean && GMMCleanDecals) ? TEXT(", no decals") : TEXT(""));
 		return 1;
@@ -189,7 +205,7 @@ UBOOL MMMatteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			RuleNames.AddItem(Word.Left(Eq));
 			RuleCodes.AddItem(appAtoi(*Word.Mid(Eq + 1)));
 		}
-		Ar.Logf(TEXT("MMOpenGL: matte rules %i"), RuleNames.Num());
+		Ar.Logf(TEXT("%ls: matte rules %i"), MM_LOG, RuleNames.Num());
 		return 1;
 	}
 	if ( ParseCommand(&Cmd, TEXT("MOVIEMATTEBG")) )
@@ -208,7 +224,7 @@ UBOOL MMMatteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Parse(Cmd, TEXT("GUN="), GMMMatteGun);
 			Parse(Cmd, TEXT("SPRITES="), GMMMatteSprites);
 		}
-		Ar.Logf(TEXT("MMOpenGL: background matte %ls%ls%ls"), GMMBg[0].On ? TEXT("on") : TEXT("off"),
+		Ar.Logf(TEXT("%ls: background matte %ls%ls%ls"), MM_LOG, GMMBg[0].On ? TEXT("on") : TEXT("off"),
 			GMMBg[0].Transparent ? TEXT(" (alpha cutout)") : TEXT(""),
 			(GMMBg[0].On && !HookOk) ? TEXT(" (but the actors cannot be told apart: all black)") : TEXT(""));
 		return 1;
@@ -225,7 +241,7 @@ UBOOL MMMatteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Parse(Cmd, TEXT("GUN="), GMMMatteGun);
 			Parse(Cmd, TEXT("SPRITES="), GMMMatteSprites);
 		}
-		Ar.Logf(TEXT("MMOpenGL: matte %ls%ls"), GMMMatte ? TEXT("on") : TEXT("off"),
+		Ar.Logf(TEXT("%ls: matte %ls%ls"), MM_LOG, GMMMatte ? TEXT("on") : TEXT("off"),
 			(GMMMatte && !HookOk) ? TEXT(" (but the actors cannot be told apart: all black)") : TEXT(""));
 		return 1;
 	}
@@ -238,11 +254,11 @@ UBOOL MMMatteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 
 // Whether the draw about to be made goes into the background matte too
 // (and how: GMMMatteCol).
-UBOOL UOpenGLRenderDevice::MMMatteBgWant(INT Kind, DWORD PolyFlags)
+UBOOL MM_DEVICE::MMMatteBgWant(INT Kind, DWORD PolyFlags)
 {
 	// (the first-person gun even after the world: some views draw it after
 	// EndFlash; nothing else that comes after - the HUD - is in the matte)
-	if ( !GMMBg[0].Now || (GMMWorldDone && Kind != 3) || GMMWireNow || GMMMatte || GetContextType() != CONTEXTTYPE_GL3 )
+	if ( !GMMBg[0].Now || (GMMWorldDone && Kind != 3) || GMMWireNow || GMMMatte || !MM_LAYERS_OK )
 		return 0;
 	if ( !MMMatteRule(Kind, PolyFlags) )
 		return 0;
@@ -271,6 +287,8 @@ UBOOL UOpenGLRenderDevice::MMMatteBgWant(INT Kind, DWORD PolyFlags)
 	}
 	return 1;
 }
+
+#ifndef MMD3D11
 
 // After MMMatteBgWant said yes: whether the draw comes out as one flat
 // colour in the layer (C): a colour or black in the white-on-black matte, a
@@ -311,3 +329,5 @@ void UOpenGLRenderDevice::MMMatteBgEnd()
 	MMWireSet(0, 0, 0);
 	MMBgUnbind();
 }
+
+#endif

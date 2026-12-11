@@ -125,17 +125,15 @@ var UWindowSmallButton AllBtn;
 var UWindowMessageBox AllBox;
 var string TabName;             // the tab's name on its tab, for the button and the question
 var bool bAllOff;
-var string OffWhy;              // while bAllOff: why, in a box over the top of the tab (AfterPaint)
+var string OffWhy;              // while bAllOff: why, in a box over the top of the tab (OffBox)
+var bool bOffVideo, bOffAudio;  // the box's Change Video Renderer / Change Audio Driver (LockFor)
+var BM_LockBox OffBox;
 var bool bChildrenOff;          // LockChildren locked the tab's own controls last frame               // the whole tab is locked (see LockEverything)
 
-// A tab of a driver's settings with another driver in use: a red line at
-// its top saying so, and Change, as on UT's own Video and Audio pages,
-// which restarts the game to pick the driver (see AddDriverNote).
-var UWindowLabelControl DriverNote;
-var UWindowSmallButton DriverBtn;
+// Change Video Renderer / Change Audio Driver: asked first, then the game
+// restarts with RELAUNCH and asks which driver to use.
 var UWindowMessageBox DriverBox;
 var string DriverSwitch;        // what RELAUNCH is given: -changevideo or -changesound
-var bool bDriverMissing;
 
 var float NextY;                // where the next control goes while the window is built
 var bool bBuilt;
@@ -238,39 +236,27 @@ function AddNote()
 	NextY += 16;
 }
 
-// At the top of a driver's tab: if the game's Ini device (GameRenderDevice,
-// AudioDevice) is not Want, a red line saying so, and Change when Want is
-// installed and the game can restart itself (UT's RELAUNCHSUPPORT).
-function AddDriverNote(string Ini, string Want, string Name, string Switch)
+// The tab locked for want of our renderer (bGL) or MMOpenAL (bAL): why,
+// in the box, with a button for each missing one when the game can restart
+// itself (UT's RELAUNCHSUPPORT).
+function LockFor(string Who, bool bGL, bool bAL)
 {
-	local PlayerPawn P;
-	local bool bHave;
+	local bool bButtons;
 
-	P = GetPlayerOwner();
-	if (P == None || InStr(Caps(P.ConsoleCommand("get ini:Engine.Engine." $ Ini @ "Class")), Caps(Want)) >= 0)
-		return;
-	bDriverMissing = true;
-	bHave = DynamicLoadObject(Want, class'Class', true) != None;
-	DriverNote = UWindowLabelControl(CreateControl(class'UWindowLabelControl', 8, NextY + 2, 200, 14));
-	DriverNote.SetFont(F_Normal);
-	DriverNote.SetTextColor(Red);
-	DriverNote.bAcceptsFocus = False;
-	if (!bHave)
-		DriverNote.SetText(Name @ "is not installed: these are its settings.");
+	bButtons = GetPlayerOwner() != None && GetPlayerOwner().ConsoleCommand("RELAUNCHSUPPORT") ~= "ENABLED";
+	OffWhy = class'MM_Core'.static.WhyLocked(GetPlayerOwner(), Who, bGL, bAL, bButtons);
+	bOffVideo = bButtons && !bGL;
+	bOffAudio = bButtons && !bAL;
+}
+
+// A button in the box (BM_LockBox).
+function ChangeDriver(string Switch)
+{
+	DriverSwitch = Switch;
+	if (Switch == "-changevideo")
+		DriverBox = Ask("Change the video renderer? The game restarts now and asks which one to use.");
 	else
-	{
-		DriverNote.SetText("These are the" @ Name $ "'s settings, and the game uses another.");
-		if (P.ConsoleCommand("RELAUNCHSUPPORT") ~= "ENABLED")
-		{
-			DriverSwitch = Switch;
-			DriverBtn = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 8, NextY, 56, 16));
-			DriverBtn.SetText("Change");
-			DriverBtn.SetFont(F_Normal);
-			DriverBtn.SetHelpText("Restarts the game, then lets you pick the [driver name].");
-			DriverBtn.bAcceptsFocus = False;
-		}
-	}
-	NextY += 26;
+		DriverBox = Ask("Change the audio driver? The game restarts now and asks which one to use.");
 }
 
 function UWindowCheckbox AddCheck(string T, string Help)
@@ -666,13 +652,6 @@ function BeforePaint(Canvas C, float X, float Y)
 		Head[i].WinWidth = FW;
 	if (Note != None)
 		Note.WinWidth = FW;
-	if (DriverNote != None)
-	{
-		TextSize(C, DriverNote.Text, TW, TH);
-		DriverNote.WinWidth = TW + 4;
-		if (DriverBtn != None)
-			DriverBtn.WinLeft = 8 + TW + 10;
-	}
 	// the keybind fields in one column, after the longest name, and in the
 	// lists' and boxes' column where that has room for it
 	KeyX = LabelX;
@@ -822,61 +801,31 @@ function Paint(Canvas C, float X, float Y)
 	C.DrawColor.B = 255;
 }
 
-// While the whole tab is locked: why, in a box at the top of what is seen.
+// While the whole tab is locked: why, in a box at the top of what is seen,
+// over the tab's controls (OffBox, always on top).
 function AfterPaint(Canvas C, float X, float Y)
 {
-	local float BoxW, TW, TH, LineH, Top;
-	local string Rest, Line, Word;
-	local string Lines[12];
-	local int N, i, Cut;
-
 	Super.AfterPaint(C, X, Y);
 	if (!bBuilt || !bAllOff || OffWhy == "")
-		return;
-	C.Font = Root.Fonts[F_Normal];
-	BoxW = WinWidth - 16 - Room;
-	TextSize(C, "Xy", TW, LineH);
-	// the words in lines that fit the box
-	Rest = OffWhy;
-	while (Rest != "" && N < 12)
 	{
-		Line = "";
-		while (Rest != "")
-		{
-			Cut = InStr(Rest, " ");
-			if (Cut < 0)
-				Word = Rest;
-			else
-				Word = Left(Rest, Cut);
-			TextSize(C, Line @ Word, TW, TH);
-			if (Line != "" && TW > BoxW - 12)
-				break;
-			if (Line == "")
-				Line = Word;
-			else
-				Line = Line @ Word;
-			if (Cut < 0)
-				Rest = "";
-			else
-				Rest = Mid(Rest, Cut + 1);
-		}
-		Lines[N++] = Line;
+		if (OffBox != None && OffBox.bWindowVisible)
+			OffBox.HideWindow();
+		return;
 	}
-	Top = FMax(8, 8 - WinTop);
-	C.DrawColor.R = 120;
-	C.DrawColor.G = 20;
-	C.DrawColor.B = 20;
-	DrawStretchedTexture(C, 8, Top, BoxW, N * LineH + 12, Texture'UWindow.WhiteTexture');
-	C.DrawColor.R = 255;
-	C.DrawColor.G = 236;
-	C.DrawColor.B = 236;
-	DrawStretchedTexture(C, 9, Top + 1, BoxW - 2, N * LineH + 10, Texture'UWindow.WhiteTexture');
-	C.DrawColor = Red;
-	for (i = 0; i < N; i++)
-		ClipText(C, 14, Top + 6 + i * LineH, Lines[i]);
-	C.DrawColor.R = 255;
-	C.DrawColor.G = 255;
-	C.DrawColor.B = 255;
+	if (OffBox == None)
+	{
+		OffBox = BM_LockBox(CreateWindow(class'BM_LockBox', 8, 8, 100, 40));
+		OffBox.bAlwaysOnTop = true;
+		OffBox.bTransient = true;
+	}
+	OffBox.WinLeft = 8;
+	OffBox.WinTop = FMax(8, 8 - WinTop);
+	OffBox.WinWidth = WinWidth - 16 - Room;
+	OffBox.Text = OffWhy;
+	OffBox.bVideo = bOffVideo;
+	OffBox.bAudio = bOffAudio;
+	if (!OffBox.bWindowVisible)
+		OffBox.ShowWindow();
 }
 
 // Show every row and list as its setting is, unlocked (SyncMore locks what
@@ -1069,7 +1018,7 @@ function bool NoDemo()
 
 // Every control of the tab, its own included (lists, boxes, buttons and
 // labels it made itself), locked or unlocked - all but the line saying why
-// (Note, the driver's line and its Change button).
+// (Note).
 function LockChildren(bool bLock)
 {
 	local UWindowWindow W;
@@ -1080,7 +1029,7 @@ function LockChildren(bool bLock)
 		Col = Grey;
 	for (W = FirstChildWindow; W != None; W = W.NextSiblingWindow)
 	{
-		if (W == Note || W == DriverNote || W == DriverBtn)
+		if (W == Note || W == OffBox)
 			continue;
 		if (UWindowCheckbox(W) != None)
 		{
@@ -1168,11 +1117,6 @@ function Notify(UWindowDialogControl C, byte E)
 	if (E == DE_Click && C != None && C == AllBtn)
 	{
 		AllBox = Ask("Reset every setting on every tab to its default?");
-		return;
-	}
-	if (E == DE_Click && C != None && C == DriverBtn)
-	{
-		DriverBox = Ask("Change the driver? The game restarts now, and lets you pick it.");
 		return;
 	}
 	if (E == DE_RClick)

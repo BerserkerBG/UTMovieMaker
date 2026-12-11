@@ -20,14 +20,10 @@ Make sure you have the 64-bit version of Unreal Tournament (Windows x64 or Linux
 
 | File | Contents |
 |---|---|
-| \`UTMovieMaker-${V}_64bit_Windows.zip\` | Windows, for 64-bit UT (patch 469f or newer) |
-| \`UTMovieMaker-${V}_64bit_Linux.zip\` | Linux, for 64-bit UT (patch 469f or newer) |
+| \`UTMovieMaker-${V}_64bit_Windows.zip\` | **Windows**, for 64-bit UT (patch 469f or newer) |
+| \`UTMovieMaker-${V}_64bit_Linux.zip\` | **Linux**, for 64-bit UT (patch 469f or newer) |
 
 The source code, with FFmpeg's source, is GitHub's "Source code" download below.
 
 Built by GitHub Actions from commit [\`${SHA:0:12}\`]($SRV/$R/commit/$SHA) in [this run]($SRV/$R/actions/runs/${GITHUB_RUN_ID:-}), with the SDK of [OldUnreal's Unreal Tournament patch $UT_PATCH](https://github.com/OldUnreal/UnrealTournamentPatches/releases/tag/v$UT_PATCH).
 EOT
-if [ "${PRIVATE:-true}" = false ]; then cat <<EOT
-Each zip has a signed build provenance attestation: \`gh attestation verify <zip> -R $R\`
-EOT
-fi

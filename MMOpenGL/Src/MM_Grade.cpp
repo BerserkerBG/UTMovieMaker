@@ -3,7 +3,8 @@
 
 	Runs with ColorCorrectionMode "Postprocessed" (GL3/4.5/ES paths), after
 	brightness and gamma, so the screen and saved frames match. With every
-	setting at its default the grade is skipped entirely.
+	setting at its default the grade is skipped entirely. Shared with
+	MMD3D11 (its present shader, FileResource.cpp).
 
 	In linear light:
 	  1. Exposure in stops (-4..4).
@@ -15,8 +16,16 @@
 	Values are clamped to 0-1 between steps.
 =============================================================================*/
 
+#ifdef MMD3D11
+#include "Precomp.h"
+#include "MMD3D11RenderDevice.h"
+#include "MMShared.h"
+#define MM_DEVICE UMMD3D11RenderDevice
+#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#define MM_DEVICE UOpenGLRenderDevice
+#endif
 
 // The picture left as the game draws it - no grade, no bloom: the depth view,
 // wireframe, and whatever UTMovieMaker says (MOVIEGRADE 0: Alpha Matte),
@@ -27,7 +36,7 @@ UBOOL MMPicturePure()
 	return GMMGradeOff || GMMWire || GMMDepthViewNow || GMMMatte;
 }
 
-void UOpenGLRenderDevice::MMGradeParams(FPlane& A, FPlane& B, FPlane& C)
+void MM_DEVICE::MMGradeParams(FPlane& A, FPlane& B, FPlane& C)
 {
 	const FLOAT Exposure = Clamp(GradeExposure, -4.0f, 4.0f);
 	const FLOAT Contrast = Clamp(GradeContrast, 0.25f, 4.0f);

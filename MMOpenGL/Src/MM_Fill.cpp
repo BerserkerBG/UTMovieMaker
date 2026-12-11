@@ -42,17 +42,36 @@
 	MOVIEFILL 1/0 enables the layer for a take. MMGL_FILLCHECK=1 (MM_DEV
 	builds) logs each sub-frame's distance to the previous one, raw and
 	motion-compensated.
+
+	Shared with MMD3D11: all but the drawing - its layer, the batch's draw
+	and the frame's copies are MMD3D11Fill.cpp's, the motion worked out
+	and the smear MMD3D11Blur.cpp's.
 =============================================================================*/
 
+#ifdef MMD3D11
+#include "Precomp.h"
+#include "MMD3D11RenderDevice.h"
+#include "MMShared.h"
+#define MM_DEVICE UMMD3D11RenderDevice
+#define MM_LOG TEXT("MMD3D11")
+#define MM_LAYERS_OK 1
+#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#define MM_DEVICE UOpenGLRenderDevice
+#define MM_LOG TEXT("MMOpenGL")
+#define MM_LAYERS_OK (GetContextType() == CONTEXTTYPE_GL3)
+#endif
 
+#ifndef MMD3D11
 FPlane GMMFillCol(0, 0, 0, 0);
+#endif
 DWORD  GMMFillStrip = 0;
 const FSceneNode*    GMMFillTriFrame = nullptr;
 const FTransTexture* GMMFillTriPts = nullptr;
 INT                  GMMFillTriNum = 0;
 
+#ifndef MMD3D11
 struct FMMFillCam
 {
 	FVector O, X, Y, Z;   // the camera: where, and its axes (right, down, ahead)
@@ -62,6 +81,7 @@ struct FMMFillCam
 };
 UBOOL MMGpuFillResolve(const TCHAR* Key, GLuint LayTex, GLuint LayDepth, GLuint LayAux, INT LW, INT LH, const FMMFillCam& Cur, const FMMFillCam& Prev,
 	const float* Rows, INT NumRows, const float* Corners, INT NumTris, GLuint HudA, GLuint HudB, FLOAT HudT, INT W, INT H, FLOAT Ratio);
+#endif
 
 namespace MMFill
 {
@@ -256,6 +276,7 @@ namespace MMFill
 		return Any ? NumTris : 0;
 	}
 
+#ifndef MMD3D11
 	// The program the batch is drawn into the layer with (MMFillFlush):
 	// position as the stock shader projects it, the code into the layer,
 	// and the triangle (its number + 1; 0 none) and the pixel's place in it
@@ -268,6 +289,10 @@ namespace MMFill
 	typedef void (APIENTRY *FMatrix4fvFn)(GLint, GLsizei, GLboolean, const GLfloat*);
 	static FDrawBuffersFn DrawBuffers = nullptr;
 	static FMatrix4fvFn   Matrix4fv = nullptr;
+#else
+	static const INT QueueStride = 7;   // a vertex: position, code, triangle, place (MMD3D11Fill.cpp)
+	static UBOOL MeshSetup() { return MMFillDrawOk(); }
+#endif
 
 	// The batch: what goes into the layer this frame and has not been drawn
 	// yet, and the projection it is drawn with.
@@ -276,7 +301,11 @@ namespace MMFill
 	static const INT      QueueMax = 6 * 1024 * 1024;   // floats; more: drawn, and a new batch begun
 	// The frame as the world left it and as the weapon and HUD left it
 	// (MMFillHudCopy): what they cover stays put on the screen.
+#ifdef MMD3D11
+	static UBOOL  HudTex[2] = { 0, 0 };   // (the copies are MMD3D11Fill.cpp's)
+#else
 	static GLuint HudTex[2] = { 0, 0 }, HudFbo[2] = { 0, 0 };
+#endif
 	static INT    HudW[2] = { 0, 0 }, HudH[2] = { 0, 0 }, HudSerial[2] = { -1, -1 };
 	static UBOOL HudOn()
 	{
@@ -292,6 +321,7 @@ namespace MMFill
 
 	static INT            StatStock = 0, StatFlush = 0, StatTris = 0, StatK[5] = { 0, 0, 0, 0, 0 }, StatWhy[4] = { 0, 0, 0, 0 };   // this frame (MMGL_FILLSTAT)
 
+#ifndef MMD3D11
 	static const ANSICHAR* MeshVS =
 		"#version 330 core\n"
 		"layout(location = 0) in vec3 InPos;\n"
@@ -384,6 +414,7 @@ namespace MMFill
 		MeshFailed = 0;
 		return 1;
 	}
+#endif
 
 	// How a point on actor E moves back to where it was in the last
 	// picture: three rows (x, y, z) of a turn and a shift. Not seen then,
@@ -469,9 +500,9 @@ void MMFillCamera(const FCoords& C, FLOAT R, FLOAT A, FLOAT VX, FLOAT VY, FLOAT 
 // 0: not at all. 1: by the stock draw, the layer bound now (MMFillBgEnd
 // after it). 2: into the batch (MMFillQueueFacet / MMFillQueueTris; nothing
 // bound) - only when bCanQueue (an opaque BSP surface or triangle list).
-INT UOpenGLRenderDevice::MMFillBgBegin(INT Kind, DWORD PolyFlags, UBOOL bCanQueue)
+INT MM_DEVICE::MMFillBgBegin(INT Kind, DWORD PolyFlags, UBOOL bCanQueue)
 {
-	if ( !GMMBg[2].Now || GMMWireNow || GMMMatte || GMMBgBound >= 0 || GetContextType() != CONTEXTTYPE_GL3 )
+	if ( !GMMBg[2].Now || GMMWireNow || GMMMatte || GMMBgBound >= 0 || !MM_LAYERS_OK )
 		return 0;
 	const DWORD SeeThrough = PF_Translucent | PF_Modulated | PF_Highlighted
 #ifdef PF_AlphaBlend
@@ -510,14 +541,22 @@ INT UOpenGLRenderDevice::MMFillBgBegin(INT Kind, DWORD PolyFlags, UBOOL bCanQueu
 	// Opaque world draws are order-free (the layer's depth sorts them), so
 	// they are collected and drawn together; the screen-fixed ones come
 	// after the world, so what was collected is drawn before them.
-	if ( bCanQueue && K != 3 && Cover == 0.0f && NumClipPlanes == 0 && !MMDevFlag(L"MMGL_FILLNOBATCH") && MeshSetup() )
+#ifdef MMD3D11
+	// (a scene node of its own flushes the batch: MMD3D11Fill.cpp)
+	const UBOOL bClipped = MMFillClipped();
+	const float* Proj = MMFillProjection();
+#else
+	const UBOOL bClipped = NumClipPlanes != 0;
+	const float* Proj = &GlobalRenderData.ProjectionMatrix[0][0];
+#endif
+	if ( bCanQueue && K != 3 && Cover == 0.0f && !bClipped && !MMDevFlag(L"MMGL_FILLNOBATCH") && MeshSetup() )
 	{
-		if ( Queue.Num() && appMemcmp(QueueProj, &GlobalRenderData.ProjectionMatrix[0][0], sizeof(QueueProj)) != 0 )
+		if ( Queue.Num() && appMemcmp(QueueProj, Proj, sizeof(QueueProj)) != 0 )
 			MMFillFlush();
 		if ( Queue.Num() > QueueMax )
 			MMFillFlush();
 		if ( !Queue.Num() )
-			appMemcpy(QueueProj, &GlobalRenderData.ProjectionMatrix[0][0], sizeof(QueueProj));
+			appMemcpy(QueueProj, Proj, sizeof(QueueProj));
 		return 2;
 	}
 	if ( K == 3 && GMMWorldDone && !MMDevFlag(L"MMGL_FILLHUDDRAW") )
@@ -541,7 +580,7 @@ INT UOpenGLRenderDevice::MMFillBgBegin(INT Kind, DWORD PolyFlags, UBOOL bCanQueu
 
 // A BSP surface into the batch, its polygons as the stock path splits them
 // (fans), with no triangle of its own.
-void UOpenGLRenderDevice::MMFillQueueFacet(FSurfaceFacet& Facet)
+void MM_DEVICE::MMFillQueueFacet(FSurfaceFacet& Facet)
 {
 	const FLOAT Code = (FLOAT)(INT)(GMMFillCol.X + 0.5f);
 	for ( FSavedPoly* Poly = Facet.Polys; Poly; Poly = Poly->Next )
@@ -571,7 +610,7 @@ void UOpenGLRenderDevice::MMFillQueueFacet(FSurfaceFacet& Facet)
 // mesh (not in a sky or mirror, room left this frame) keeps its triangles,
 // so each of its pixels gets its triangle and place in it (see the top);
 // any other moves as its code says.
-void UOpenGLRenderDevice::MMFillQueueTris(DWORD PolyFlags)
+void MM_DEVICE::MMFillQueueTris(DWORD PolyFlags)
 {
 	const FSceneNode* Frame = GMMFillTriFrame;
 	const FTransTexture* Pts = GMMFillTriPts;
@@ -643,6 +682,44 @@ void UOpenGLRenderDevice::MMFillQueueTris(DWORD PolyFlags)
 // needs the layer complete or changes what the batch was made for: a new
 // scene node, ClearZ, the end of the world, the screen-fixed draws, the end
 // of the frame.
+#ifdef MMD3D11
+
+void MM_DEVICE::MMFillFlush()
+{
+	if ( !Queue.Num() )
+		return;
+	MMFillDrawQueue(&Queue(0), Queue.Num(), QueueProj);
+	StatFlush++;
+	StatTris += Queue.Num() / (QueueStride * 3);
+	Queue.EmptyNoRealloc();
+}
+
+void MM_DEVICE::MMFillBgEnd()
+{
+	MMWireSet(0, 0, 0);
+	MMBgUnbind();
+}
+
+// The frame copied as it is now: i 0 when the world is done, 1 when the
+// weapon and HUD are on too (see MMOpenGL's below).
+void MM_DEVICE::MMFillHudCopy(INT i)
+{
+	FMMBgLayer& B = GMMBg[MM_BG_FILL];
+	if ( i < 0 || i > 1 || !B.Now || GMMMatte || MMDevFlag(L"MMGL_FILLHUDDRAW") )
+		return;
+	if ( i == 1 && HudSerial[0] != Cur.Serial )
+		return;
+	INT W = 0, H = 0;
+	if ( !MMFillCopyFrame(i, W, H) )
+		return;
+	HudTex[i] = 1;
+	HudW[i] = W;
+	HudH[i] = H;
+	HudSerial[i] = Cur.Serial;
+}
+
+#else
+
 void UOpenGLRenderDevice::MMFillFlush()
 {
 	if ( !Queue.Num() )
@@ -755,6 +832,8 @@ void UOpenGLRenderDevice::MMFillHudCopy(INT i)
 	HudSerial[i] = Cur.Serial;
 }
 
+#endif
+
 // A MOVIEACCUM / MOVIESHOT ... FILL=<share> of pass Key (the frame just
 // drawn, W x H): its motion worked out, for the adds that follow (until
 // MMFillDone). False: none (the pass's first picture, no layer...).
@@ -762,8 +841,13 @@ UBOOL MMFillPrepare(const TCHAR* Key, FLOAT Ratio, INT W, INT H)
 {
 	Ready = 0;
 	FMMBgLayer& B = GMMBg[2];
+#ifdef MMD3D11
+	if ( Ratio <= 0.0f || !B.On || !B.Now || !B.Drawn || !Cur.Cam.Ok || Cur.Serial < 0 )
+		return 0;
+#else
 	if ( Ratio <= 0.0f || !B.On || !B.Now || !B.Drawn || !B.Fbo || !Cur.Cam.Ok || Cur.Serial < 0 )
 		return 0;
+#endif
 	FPrev* P = FindPrev(Key, 1);
 	if ( !P )
 		return 0;
@@ -780,8 +864,13 @@ UBOOL MMFillPrepare(const TCHAR* Key, FLOAT Ratio, INT W, INT H)
 			RowsOf(Cur.Actors(i), P->S, &Rows((i + 1) * 12));
 		static TArray<float> Corners;
 		const INT NumTris = CornersOf(Cur, P->S, Corners);
+#ifdef MMD3D11
+		Ok = MMGpuFillResolve(Key, Cur.Cam, P->S.Cam, &Rows(0), N + 1,
+			NumTris ? &Corners(0) : nullptr, NumTris, HudOn() ? HudT() : 0.0f, W, H, Clamp(Ratio, 0.0f, 4.0f));
+#else
 		Ok = MMGpuFillResolve(Key, B.Tex, B.Depth, B.Aux, B.W, B.H, Cur.Cam, P->S.Cam, &Rows(0), N + 1,
 			NumTris ? &Corners(0) : nullptr, NumTris, HudTex[0], HudTex[1], HudOn() ? HudT() : 0.0f, W, H, Clamp(Ratio, 0.0f, 4.0f));
+#endif
 	}
 	P->S.Cam = Cur.Cam;
 	P->S.Actors = Cur.Actors;
@@ -827,6 +916,6 @@ UBOOL MMFillExec(const TCHAR* Cmd, FOutputDevice& Ar, UBOOL bGL3)
 			MMActorHookInstall();
 		}
 	}
-	Ar.Logf(TEXT("MMOpenGL: motion blur fill %ls"), GMMBg[2].On ? TEXT("on") : (bGL3 ? TEXT("off") : TEXT("off (needs OpenGL 3)")));
+	Ar.Logf(TEXT("%ls: motion blur fill %ls"), MM_LOG, GMMBg[2].On ? TEXT("on") : (bGL3 ? TEXT("off") : TEXT("off (needs OpenGL 3)")));
 	return 1;
 }

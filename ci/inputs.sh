@@ -41,6 +41,9 @@ ogg       https://github.com/xiph/ogg                             v1.3.6        
 vorbis    https://github.com/xiph/vorbis                          v1.3.7          0657aee69dec8508a0011f47f3b69d7538e9d262
 nvcodec   https://github.com/FFmpeg/nv-codec-headers              n12.2.72.0      c69278340ab1d5559c7d7bf0edf615dc33ddbba7
 amf       https://github.com/GPUOpen-LibrariesAndSDKs/AMF         v1.4.36         16f7d73e0b45c473e903e46981ed0b91efc4c091
+libdrm    https://gitlab.freedesktop.org/mesa/drm.git               libdrm-2.4.124  38ec7dbd4df3141441afafe5ac62dfc9df36a77e
+libva214  https://github.com/intel/libva                          2.14.0          eec9f7132d4677575f929fc1dd3babc349cc56da
+libva     https://github.com/intel/libva                          2.22.0          217da1c28336d6a7e9c0c4cb8f1c303968a675f1
 "
 
 FFMPEG_TAR=MMOpenGL/ThirdParty/FFmpeg/FFmpeg-n7.1.1-source.tar.xz

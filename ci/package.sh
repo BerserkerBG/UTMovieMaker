@@ -20,6 +20,11 @@ stage() {  # stage <dir> <binaries dir>
   cp "$REPO/MMOpenGL/README.txt" "$S/MMOpenGL_Readme.txt"
   cp "$REPO/MMOpenAL/README.txt" "$S/MMOpenAL_Readme.txt"
   cp "$REPO"/MMOpenGL/ThirdParty/FFmpeg/FFmpeg_LICENSE.txt "$REPO"/MMOpenGL/ThirdParty/FFmpeg/FFmpeg_README.txt "$S/MMOpenGL/"
+  [ ! -f "$S/MMOpenGL/libva.so.2" ] || cp "$REPO/MMOpenGL/ThirdParty/libva/libva_LICENSE.txt" "$S/MMOpenGL/"
+  if [ -f "$S/MMD3D11.dll" ]; then
+    cp "$REPO"/MMD3D11/System/*.int "$S/"
+    cp "$REPO/MMD3D11/LICENSE.md" "$S/MMD3D11_License.txt"
+  fi
   # Fixed timestamps and order, so the same files give the same zip.
   find "$S" -exec touch -h -d "$(git -C "$REPO" log -1 --format=%cI 2>/dev/null || echo 2000-01-01T00:00:00Z)" {} +
 }

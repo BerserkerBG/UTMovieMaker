@@ -98,6 +98,8 @@ Commands:
                              limit's waits; with DXGI presentation, the
                              time of each step of its present)
   MOVIEFLUSH                 textures loaded again
+  MOVIERENDERER              the renderer's class (the mod sets its settings
+                             through it; MMD3D11 answers too)
   The stock renderer's: DGL, BUILD, AA.
 
 Settings (MMOpenGL.MMOpenGLRenderDevice) that change the picture:
@@ -127,6 +129,7 @@ Settings (MMOpenGL.MMOpenGLRenderDevice) that change the picture:
                              the world once. Only how the game's own sprites blend
                              with each other changes; online too.
   Sky* (9)                   the sky image (not in a net game, above)
+  ShaderAlphaHUD             (stock "Custom Alpha HUD") off by default
 
 Settings that change nothing on screen:
   Capture*                   file format, quality, threads, queue, free disk

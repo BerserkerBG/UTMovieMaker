@@ -273,5 +273,5 @@ defaultproperties
 	FullW=400
 	FullH=520
 	ClientClass=Class'BM_Client'
-	WindowTitle="UTMovieMaker v100"
+	WindowTitle="UTMovieMaker v101"
 }

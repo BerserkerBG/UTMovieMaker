@@ -74,7 +74,7 @@ void UOpenGLRenderDevice::MMStaticConstructor()
 	new(GammaModeEnum->Names) FName(TEXT("Competitive"));
 	new(GammaModeEnum->Names) FName(TEXT("OpenGL"));
 	new(GammaModeEnum->Names) FName(TEXT("Balanced"));
-	SC_AddByteConfigParam(TEXT("GammaMode"), CPP_PROPERTY_LOCAL(GammaMode), 0, GammaModeEnum);
+	SC_AddByteConfigParam(TEXT("GammaMode"), CPP_PROPERTY_LOCAL(GammaMode), 2, GammaModeEnum);   // Balanced
 	// Brighter pawns (MM_ActorHook.cpp).
 	SC_AddFloatConfigParam(TEXT("PawnBrightness"), CPP_PROPERTY_LOCAL(PawnBrightness), 1.0f);
 	SC_AddIntConfigParam(TEXT("MeshDetail"), CPP_PROPERTY_LOCAL(MeshDetail), 0);
@@ -200,18 +200,9 @@ UBOOL UOpenGLRenderDevice::MMExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		Ar.Log(TEXT("MMOpenGL: only while a demo plays"));
 		return 1;
 	}
-	// MOVIEDETAIL [0|1|2]: meshes at full detail while an effect is at work
-	// (UTMovieMaker), whatever MeshDetail says; counts only while a demo
-	// plays. Without a number: what is on.
-	if ( ParseCommand(&Cmd, TEXT("MOVIEDETAIL")) )
-	{
-		while ( *Cmd == ' ' )
-			Cmd++;
-		if ( *Cmd >= '0' && *Cmd <= '9' )
-			GMMDetailForce = Clamp(appAtoi(Cmd), 0, 2);
-		Ar.Logf(TEXT("MMOpenGL: mesh detail %i (asked %i, set %i), %i mesh triangles in the last frame"), GMMDetail, GMMDetailForce, MeshDetail, GMMMeshTrisLast);
+	// MOVIEDETAIL (MM_ActorHook.cpp)
+	if ( MMDetailExec(Cmd, Ar, MeshDetail) )
 		return 1;
-	}
 	if ( MMCaptureExec(Cmd, Ar) )
 		return 1;
 	if ( MMNoteExec(Cmd, Ar) )
@@ -240,37 +231,7 @@ UBOOL UOpenGLRenderDevice::MMExec(const TCHAR* Cmd, FOutputDevice& Ar)
 	Per frame.
 -----------------------------------------------------------------------------*/
 
-// Lock, before the frame size is read: MOVIERES makes the game render at a
-// fixed size regardless of the window.
-void UOpenGLRenderDevice::MMLockResolution(BYTE* InHitData)
-{
-	GMMHudScale = 1.f;   // (HUD lock: set again at EndFlash)
-	if ( GMMResW > 0 && GMMResH > 0 && !GIsEditor && GetContextType() == CONTEXTTYPE_GL3 && !InHitData )
-	{
-		if ( !GMMResActive )
-		{
-			GMMResSavedX = Viewport->SizeX;
-			GMMResSavedY = Viewport->SizeY;
-			GMMResActive = 1;
-		}
-		if ( Viewport->SizeX != GMMResW || Viewport->SizeY != GMMResH )
-			GMMResSettle = 4;
-		if ( Viewport->PhysicalSizeX <= 0 || Viewport->PhysicalSizeY <= 0 )
-		{
-			Viewport->PhysicalSizeX = GMMResSavedX;
-			Viewport->PhysicalSizeY = GMMResSavedY;
-		}
-		Viewport->SizeX = GMMResW;
-		Viewport->SizeY = GMMResH;
-	}
-	else if ( GMMResActive )
-	{
-		Viewport->SizeX = GMMResSavedX;
-		Viewport->SizeY = GMMResSavedY;
-		GMMResActive = 0;
-		GMMResSettle = 4;
-	}
-}
+// (MOVIERES: MMLockResolution, MM_Frame.cpp)
 
 // After the world: a mesh was drawn (the gun in first person) and no tile
 // since. The gun is drawn with a depth of its own (ClearZ), and the HUD's
@@ -308,69 +269,9 @@ void UOpenGLRenderDevice::MMHudOnTop(INT Kind)
 	(demos, offline, online), for Brighter Pawns and bloom's sources.
 -----------------------------------------------------------------------------*/
 
-UBOOL GMMInDemo = 0;
-UBOOL GMMOnline = 0;     // a demo is being played (this frame)
+// (GMMInDemo, GMMOnline, MMWhere and MMFilmCommand: MM_Time.cpp)
 
-// Whether V shows a demo being played back.
-UBOOL MMDemoPlaying(UViewport* V)
-{
-	if ( GIsEditor || !V || !V->Actor || !V->Actor->XLevel )
-		return 0;
-	UDemoRecDriver* D = V->Actor->XLevel->DemoRecDriver ? Cast<UDemoRecDriver>(V->Actor->XLevel->DemoRecDriver) : nullptr;
-	return D && D->ServerConnection;
-}
-
-// Whether Cmd is one of the commands the demo lock is for.
-// Where the frame is: a demo playing (GMMInDemo), or a net game - client or
-// host - with none (GMMOnline). Asked as each frame starts.
-void MMWhere(UViewport* V)
-{
-	GMMInDemo = MMDemoPlaying(V);
-	GMMOnline = !GMMInDemo && V && V->Actor && V->Actor->XLevel && V->Actor->XLevel->NetDriver;
-}
-
-UBOOL MMFilmCommand(const TCHAR* Cmd)
-{
-	static const TCHAR* Names[] = { TEXT("MOVIEWIRE"), TEXT("MOVIEMATTE"), TEXT("MOVIEFILL"), TEXT("MOVIEDEPTH"), TEXT("MOVIEXRAY"), TEXT("MOVIEACCUM"), TEXT("MOVIERES") };
-	while ( *Cmd == ' ' )
-		Cmd++;
-	for ( INT i = 0; i < ARRAY_COUNT(Names); i++ )
-		if ( appStrnicmp(Cmd, Names[i], appStrlen(Names[i])) == 0 )
-			return 1;
-	return 0;
-}
-
-/*-----------------------------------------------------------------------------
-	The mouse through a pause (DemoPauseMouse).
-
-	In a window, the game lets go of the mouse when the level is paused
-	(UGameEngine::Tick, once, at the start of the first tick that finds it
-	paused) and takes it again when the pause ends: a paused demo cannot be
-	looked around in, and the pointer leaves the window. With the setting
-	on, while a demo plays, the mouse is taken again right after the game
-	let go of it. Not while a menu shows its pointer (bShowWindowsMouse);
-	taken again when the menu closes with the pause still on. Never outside
-	a demo, never in full screen (where the game keeps it anyway).
------------------------------------------------------------------------------*/
-
-void UOpenGLRenderDevice::MMPauseMouseFrame()
-{
-	static INT Frames = 0;       // frames in a row the mouse was wanted through a pause
-	const UBOOL Want = DemoPauseMouse && GMMInDemo && !GIsEditor && Viewport && Viewport->Actor && Viewport->Actor->Level
-		&& Viewport->Actor->Level->Pauser != TEXT("") && !Viewport->bShowWindowsMouse && !Viewport->IsFullscreen();
-	if ( !Want )
-	{
-		Frames = 0;
-		return;
-	}
-	// The second frame is the first after the game let go; the fourth, in
-	// case the pause was set after this frame's Lock and it let go a tick later.
-	++Frames;
-	if ( Frames == 2 || Frames == 4 )
-		Viewport->SetMouseCapture(1, 1, 1);
-	if ( Frames == 2 )
-		debugf(TEXT("MMOpenGL: demo paused - the mouse stays with the view"));
-}
+// (The mouse through a pause, MMPauseMouseFrame: MM_Time.cpp)
 
 // End of Lock: decide what this frame draws.
 void UOpenGLRenderDevice::MMLockFrame(BYTE* InHitData)
@@ -480,83 +381,4 @@ void UOpenGLRenderDevice::MMEndFlash()
 	MMHudLockFrame();
 }
 
-/*-----------------------------------------------------------------------------
-	HUD lock (MOVIERES ... HUDLOCK=1).
-
-	A take at a custom resolution larger than the window would lay the HUD
-	out for that size: UT's fonts are picked by the canvas size and the
-	crosshair is drawn at its own pixel size, so at 4K both are small, and
-	the film shrunk back to the screen turns them to mush. With HUD lock the
-	canvas is given the window's height (and the take's shape) once the
-	world is drawn, so the HUD is laid out as it is on the screen, and each
-	2D draw (tiles, text, lines) is drawn bigger by the same factor straight
-	from its texture: no picture is resampled. The weapon is 3D and drawn
-	at the take's full size. Only ever scaled up: a take smaller than the
-	window keeps its own HUD.
-
-	Each scaled quad's edges are rounded to whole pixels, so neighbouring
-	glyphs and a crosshair's arms start on the same pixel grid.
-
-	HUDFILTER: 0 smooth - smoothed textures bilinear; what is drawn sharp
-	(NoSmooth, as a crosshair with Smooth crosshair off) and masked text
-	crisp: at a scale like 1.5 nearest neighbour makes some texels 1 pixel
-	and others 2, and bilinear thins masked strokes below the alpha test.
-	1 crisp (sharp bilinear: each texel a flat square with a one-pixel soft
-	edge) for everything, 2 nearest neighbour for everything.
------------------------------------------------------------------------------*/
-
-void UOpenGLRenderDevice::MMHudLockFrame()
-{
-	if ( !GMMHudLock || !GMMResActive || GMMHudScale != 1.f || GMMResSavedY <= 0 || GMMResH <= GMMResSavedY
-		|| !Viewport || !Viewport->Canvas || GIsEditor )
-		return;
-	UCanvas* C = Viewport->Canvas;
-	const FLOAT F = (FLOAT)GMMResH / (FLOAT)GMMResSavedY;
-	C->X = Max(1, appRound(C->X / F));
-	C->Y = Max(1, appRound(C->Y / F));
-	C->ClipX /= F;
-	C->ClipY /= F;
-	C->OrgX /= F;
-	C->OrgY /= F;
-	C->CurX /= F;
-	C->CurY /= F;
-	GMMHudScale = F;
-}
-
-// Whether a 2D draw at depth Z is the HUD's, to be scaled: after the world,
-// at the canvas's depth (a sprite drawn by the canvas in 3D, as part of the
-// first-person view, has its own).
-UBOOL UOpenGLRenderDevice::MMHudScaled(FLOAT Z)
-{
-	return GMMHudScale > 1.f && GMMWorldDone && Viewport && Viewport->Canvas && Abs(Z - Viewport->Canvas->Z) < 0.001f;
-}
-
-// The scaled draw's flags (see the top).
-DWORD UOpenGLRenderDevice::MMHudFlags(DWORD PolyFlags)
-{
-	if ( GMMHudFilter == 2 )
-		return PolyFlags | PF_NoSmooth;
-	if ( GMMHudFilter == 1 || (PolyFlags & (PF_NoSmooth | PF_Masked)) )
-		return (PolyFlags & ~PF_NoSmooth) | PF_HudCrisp;
-	return PolyFlags;
-}
-
-// A scaled text draw's flags (DrawTileList: the canvas's text): in the
-// smooth mode, masked and premultiplied text is drawn with smoothed edges
-// (TextEdge in the shaders) - masked text blended as premultiplied so its
-// anti-aliased edge shows. Everything else as MMHudFlags.
-DWORD UOpenGLRenderDevice::MMHudTextFlags(DWORD PolyFlags)
-{
-	if ( GMMHudFilter == 0 && (PolyFlags & (PF_Masked | PF_Highlighted)) && !(PolyFlags & (PF_Translucent | PF_Modulated | PF_AlphaBlend)) )
-		return (PolyFlags & ~(PF_Masked | PF_NoSmooth)) | PF_Highlighted | PF_HudText;
-	return MMHudFlags(PolyFlags);
-}
-
-// A scaled span: its start and end rounded to whole pixels.
-void MMHudSpan(FLOAT& A, FLOAT& L)
-{
-	const FLOAT S = appRound(A * GMMHudScale);
-	const FLOAT E = appRound((A + L) * GMMHudScale);
-	A = S;
-	L = E - S;
-}
+// (HUD lock: MM_Frame.cpp)

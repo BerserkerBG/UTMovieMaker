@@ -88,6 +88,7 @@
 	GLEntry(PFNGLMULTIDRAWELEMENTSPROC,glMultiDrawElements) \
 	GLEntry(PFNGLPOLYGONOFFSETPROC,glPolygonOffset) \
 	GLEntry(PFNGLREADPIXELSPROC,glReadPixels) \
+	GLEntry(PFNGLPIXELSTOREIPROC,glPixelStorei) /*MMOpenGL: NV12 rows read back unpadded*/ \
 	GLEntry(PFNGLREADBUFFERPROC,glReadBuffer) /*MMOpenGL: SpriteNoStack resolve*/ \
 	GLEntry(PFNGLSTENCILFUNCPROC,glStencilFunc) /*MMOpenGL: bloom sources*/ \
 	GLEntry(PFNGLSTENCILMASKPROC,glStencilMask) \

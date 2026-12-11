@@ -445,12 +445,12 @@ function PaintRecording(Canvas C)
 	Section(C, "Recording");
 	BoldCombo(C, "Frames per second", "How many frames each second of footage has. Higher = smoother footage, but slower to record.");
 	BoldCombo(C, "Recording speed", "Fast as possible renders as quickly as your PC can. Real time never runs faster than the footage itself, which can keep your PC cooler and quieter.");
+	BoldCombo(C, "Use all hardware resources", "Records as fast as your computer's hardware resources can handle. Your computer may feel slower until the recording ends.");
 	BoldCombo(C, "Stop recording", "Choose when recording ends on its own: when the demo ends, when the BersCam camera path ends, after a set length, or only when you stop it. \"Hold\" adds extra seconds at the end.");
 	Gap();
 	Section(C, "Output");
 	BoldCombo(C, "Output Format", "Video or images. Lossless and near lossless formats keep full quality for editing (MagicYUV, UT Video, FFV1, PNG, ProRes, DNxHR). Small formats (H.264, H.265, MPEG-4) make small files for sharing.");
 	BoldCombo(C, "Quality", "For formats that compress, like JPG and .mp4. Higher = better and bigger. Around 90 is hard to tell from lossless.");
-	BoldCombo(C, "Compress videos", "Makes .mp4 files smaller at the same quality, but takes longer to encode.");
 	BoldCombo(C, "Resolution", "Record at the game's resolution, or at any size and aspect ratio you choose, for example 4K on a 1440p screen. Demos only.");
 	BoldCombo(C, "HUD Lock", "Lock the scaling of all HUD elements when using higher custom resolutions than your game resolution.");
 	BoldCombo(C, "Record sound", "Saves the game's sound with your footage, inside the video or as a separate .wav file. It stays in sync even when recording is slower than real time. Needs MMOpenAL.");
@@ -511,7 +511,7 @@ function PaintCredits(Canvas C)
 	Combo(C, "OpenAL Soft", "sound, as shipped with UT 469.");
 	Combo(C, "Ogg / Vorbis", "Xiph.org.");
 	Combo(C, "fpng, QOI, stb_image, tinyexr", "image saving and sky images.");
-	Combo(C, "GLM, nv-codec-headers, AMF headers", "maths, NVIDIA and AMD video encoding.");
+	Combo(C, "GLM, nv-codec-headers, AMF headers, libva", "maths, NVIDIA, AMD and VA-API video encoding.");
 }
 
 defaultproperties

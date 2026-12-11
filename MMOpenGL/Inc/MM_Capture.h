@@ -41,10 +41,15 @@ namespace MMCap
 		FMT_H264_AMF   = 16, // H.264 on an AMD card (AMF), .mp4
 		FMT_HEVC_AMF   = 17, // H.265 on an AMD card, .mp4
 		FMT_AV1_AMF    = 18, // AV1 on an AMD RX 7000 or later, .mp4
+		FMT_H264_VAAPI = 19, // H.264 through VA-API (Linux: AMD, Intel), .mp4
+		FMT_HEVC_VAAPI = 20, // H.265 through VA-API, .mp4
+		FMT_AV1_VAAPI  = 21, // AV1 through VA-API (AMD RX 7000, Intel Arc or later), .mp4
 		FMT_MAX
 	};
 
 	inline bool IsVideo(int Format) { return Format >= FMT_MAGICYUV && Format < FMT_MAX; }
+	// The formats made as 8-bit 4:2:0 (NV12 or its planar kind).
+	inline bool IsYuv420(int Format) { return Format >= FMT_H264_NVENC && Format < FMT_MAX; }
 	// The formats that can keep an alpha channel (Alpha cutout): PNG, QOI,
 	// TGA; MagicYUV, UTVideo, FFV1 (RGBA) and ProRes (4444 with alpha).
 	inline bool HasAlpha(int Format) { return Format == FMT_PNG || Format == FMT_QOI || Format == FMT_TGA
@@ -104,11 +109,20 @@ namespace MMCap
 	void ResetStats();
 	int Threads();
 	int Cores();          // the processor's threads
+	// Full power (THREADS=ALL): the writer threads at normal priority and,
+	// on Windows, the process kept out of power throttling; off: below the
+	// game. KeepPriority: from a writer thread as it takes a job.
+	void SetFullPower(bool On);
+	bool FullPower();
+	void KeepPriority();
 	// A copy of Bytes at Src (a mapped buffer, left mapped until the copy is
 	// taken) into a new frame, on a thread of its own. False: one is still
 	// going. CopyTake: 1 the copy is in Out (null if out of memory), 0 not
 	// finished yet, -1 none started; Wait: until it is.
 	bool CopyStart(const void* Src, size_t Bytes);
+	// The same from rows top-down, Pitch bytes apart (a Direct3D mapped
+	// texture), into rows bottom-up as the rest of the writer takes them.
+	bool CopyStartRows(const void* Src, size_t Pitch, size_t RowBytes, int Rows);
 	int  CopyTake(uint8_t** Out, bool Wait);
 	void CopyStop();      // any copy finished and dropped, the thread ended
 }
@@ -132,11 +146,15 @@ namespace MMVid
 	// Repeat: the picture fills that many frames of the file. NoWait: with
 	// MaxQueued waiting, the picture is dropped (freed) and false returned.
 	bool Queue(const wchar_t* File, int Width, int Height, uint8_t* RGBA, bool Alpha = false, int Repeat = 1, bool NoWait = false);
+	// The same with the picture made NV12 already (a 4:2:0 format; rows
+	// top-down, the odd last column and row left out: (W & ~1) x (H & ~1)
+	// luma, then the chroma interleaved at half size). Width and Height are
+	// the picture's own.
+	bool QueueYuv(const wchar_t* File, int Width, int Height, uint8_t* Nv12, int Repeat = 1, bool NoWait = false);
 	// After Check of FMT_H264_MF or FMT_HEVC_MF: whether Windows encodes it on
 	// the graphics card (false: Windows' own encoder, on the processor).
 	bool HardwareMf();
 	int  Waiting();   // frames queued, not yet taken
-	void SetCompact(bool On);   // before Check and Begin: smaller files from the lossy encoders (COMPRESS=1)
 	void SetLive(bool On);   // before Check and Begin: the encoders' faster settings, for a live recording
 	// Wait for every queued frame, then finish and close every file.
 	void End();

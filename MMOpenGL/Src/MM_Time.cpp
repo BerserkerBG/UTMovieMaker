@@ -26,10 +26,23 @@
 	renderer shuts down - and in a net game, as client or host, none of it
 	is in place (MMTimeNetGame): no hook, no patch, the take clock off. The
 	paced limiter works there all the same, from the renderer alone.
+
+	Shared with MMD3D11 (built there with MMD3D11 defined): the frame queue
+	and the DXGI present's stats are MMOpenGL's only.
 =============================================================================*/
 
+#ifdef MMD3D11
+#include "Precomp.h"
+#include "MMD3D11RenderDevice.h"
+#include "MMShared.h"
+#define MM_LOG TEXT("MMD3D11")
+#define MM_DEVICE UMMD3D11RenderDevice
+#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#define MM_LOG TEXT("MMOpenGL")
+#define MM_DEVICE UOpenGLRenderDevice
+#endif
 #include <algorithm>
 
 #ifdef _WIN32
@@ -283,7 +296,7 @@ namespace MMTime
 		RateSlot = FindSlot(Engine, Rate);
 		if (!TickSlot || !RateSlot)
 		{
-			debugf(NAME_Init, TEXT("MMOpenGL: could not find the engine's tick (%s) or tick rate (%s); take clock and limiter off"),
+			debugf(NAME_Init, TEXT("%ls: could not find the engine's tick (%s) or tick rate (%s); take clock and limiter off"), MM_LOG,
 				TickSlot ? TEXT("found") : TEXT("missing"), RateSlot ? TEXT("found") : TEXT("missing"));
 			TickSlot = RateSlot = nullptr;
 			return;
@@ -292,13 +305,13 @@ namespace MMTime
 		RealRate = *RateSlot;
 		if (!Poke(TickSlot, (void*)&HookTick) || !Poke(RateSlot, (void*)&HookRate))
 		{
-			debugf(NAME_Init, TEXT("MMOpenGL: could not hook the engine's tick; take clock and limiter off"));
+			debugf(NAME_Init, TEXT("%ls: could not hook the engine's tick; take clock and limiter off"), MM_LOG);
 			if (*TickSlot != RealTick) Poke(TickSlot, RealTick);
 			TickSlot = RateSlot = nullptr;
 			return;
 		}
 		Hooked = Engine;
-		debugf(NAME_Init, TEXT("MMOpenGL: engine tick hooked (take clock and paced limiter ready)"));
+		debugf(NAME_Init, TEXT("%ls: engine tick hooked (take clock and paced limiter ready)"), MM_LOG);
 	}
 
 	static void Uninstall()
@@ -338,7 +351,7 @@ UBOOL MMRenderClockOn();
 
 static UBOOL MMTimeNetGame();
 
-void UOpenGLRenderDevice::MMTimeSetup()
+void MM_DEVICE::MMTimeSetup()
 {
 	if (MMTimeNetGame())
 		return;
@@ -350,7 +363,7 @@ void UOpenGLRenderDevice::MMTimeSetup()
 	if (Want != MMRenderClockOn())
 	{
 		const UBOOL Ok = MMRenderClockSet(Want);
-		debugf(TEXT("MMOpenGL: Render.dll on %ls%ls"), Want ? TEXT("the render clock") : TEXT("real time"), Ok ? TEXT("") : TEXT(" - could not be changed"));
+		debugf(TEXT("%ls: Render.dll on %ls%ls"), MM_LOG, Want ? TEXT("the render clock") : TEXT("real time"), Ok ? TEXT("") : TEXT(" - could not be changed"));
 	}
 }
 
@@ -417,7 +430,7 @@ namespace MMTexAnim
 		void* Secs = Core ? (void*)GetProcAddress(Core, "?appSecondsNew@@YANXZ") : nullptr;
 		if (!Tick || !Secs)
 		{
-			debugf(TEXT("MMOpenGL: UTexture::Tick not found - textures without a frame rate stay on real time"));
+			debugf(TEXT("%ls: UTexture::Tick not found - textures without a frame rate stay on real time"), MM_LOG);
 			return;
 		}
 		// the call through the import table to appSecondsNew: FF 15 <rel32>
@@ -434,7 +447,7 @@ namespace MMTexAnim
 			}
 		if (!P)
 		{
-			debugf(TEXT("MMOpenGL: the clock read in UTexture::Tick not found - textures without a frame rate stay on real time"));
+			debugf(TEXT("%ls: the clock read in UTexture::Tick not found - textures without a frame rate stay on real time"), MM_LOG);
 			return;
 		}
 		for (INT Step = 1; Step < 30000 && !Thunk; Step++)
@@ -464,7 +477,7 @@ namespace MMTexAnim
 		VirtualProtect(P, 6, Old, &Old);
 		FlushInstructionCache(GetCurrentProcess(), P, 6);
 		Site = P;
-		debugf(TEXT("MMOpenGL: textures without a frame rate go by the texture clock"));
+		debugf(TEXT("%ls: textures without a frame rate go by the texture clock"), MM_LOG);
 #else
 		// UTexture::Tick in Engine.so calls appSecondsNew through Engine.so's
 		// PLT: E8 <rel32> to the stub that jumps through the GOT slot for it.
@@ -477,7 +490,7 @@ namespace MMTexAnim
 		void** Slot = MMElfGotSlot("Engine.so", "_Z13appSecondsNewv");
 		if (!Tick || !Slot || !MMElfLib("Engine.so", Eng, &Text, &TextSize))
 		{
-			debugf(TEXT("MMOpenGL: UTexture::Tick not found - textures without a frame rate stay on real time"));
+			debugf(TEXT("%ls: UTexture::Tick not found - textures without a frame rate stay on real time"), MM_LOG);
 			return;
 		}
 		BYTE* P = nullptr;
@@ -486,7 +499,7 @@ namespace MMTexAnim
 				P = Tick + o;
 		if (!P)
 		{
-			debugf(TEXT("MMOpenGL: the clock read in UTexture::Tick not found - textures without a frame rate stay on real time"));
+			debugf(TEXT("%ls: the clock read in UTexture::Tick not found - textures without a frame rate stay on real time"), MM_LOG);
 			return;
 		}
 		for (INT Step = 1; Step < 30000 && !Thunk; Step++)
@@ -507,7 +520,7 @@ namespace MMTexAnim
 		}
 		if (!Thunk)
 		{
-			debugf(TEXT("MMOpenGL: no room near Engine.so - textures without a frame rate stay on real time"));
+			debugf(TEXT("%ls: no room near Engine.so - textures without a frame rate stay on real time"), MM_LOG);
 			return;
 		}
 		BYTE* t = Thunk;
@@ -521,11 +534,11 @@ namespace MMTexAnim
 		appMemcpy(Was, P, 5);
 		if (!MMElfWrite(P, Call, 5))
 		{
-			debugf(TEXT("MMOpenGL: UTexture::Tick could not be changed - textures without a frame rate stay on real time"));
+			debugf(TEXT("%ls: UTexture::Tick could not be changed - textures without a frame rate stay on real time"), MM_LOG);
 			return;
 		}
 		Site = P;
-		debugf(TEXT("MMOpenGL: textures without a frame rate go by the texture clock"));
+		debugf(TEXT("%ls: textures without a frame rate go by the texture clock"), MM_LOG);
 #endif
 	}
 
@@ -554,6 +567,74 @@ namespace MMTexAnim
 	}
 }
 
+/*-----------------------------------------------------------------------------
+	Where the frame is: a demo playing (GMMInDemo), or a net game - client or
+	host - with none (GMMOnline). Asked as each frame starts.
+-----------------------------------------------------------------------------*/
+
+UBOOL GMMInDemo = 0;     // a demo is being played (this frame)
+UBOOL GMMOnline = 0;
+
+// Whether V shows a demo being played back.
+UBOOL MMDemoPlaying(UViewport* V)
+{
+	if ( GIsEditor || !V || !V->Actor || !V->Actor->XLevel )
+		return 0;
+	UDemoRecDriver* D = V->Actor->XLevel->DemoRecDriver ? Cast<UDemoRecDriver>(V->Actor->XLevel->DemoRecDriver) : nullptr;
+	return D && D->ServerConnection;
+}
+
+void MMWhere(UViewport* V)
+{
+	GMMInDemo = MMDemoPlaying(V);
+	GMMOnline = !GMMInDemo && V && V->Actor && V->Actor->XLevel && V->Actor->XLevel->NetDriver;
+}
+
+// Whether Cmd is one of the commands the demo lock is for (MM_Device.cpp,
+// "The demo lock").
+UBOOL MMFilmCommand(const TCHAR* Cmd)
+{
+	static const TCHAR* Names[] = { TEXT("MOVIEWIRE"), TEXT("MOVIEMATTE"), TEXT("MOVIEFILL"), TEXT("MOVIEDEPTH"), TEXT("MOVIEXRAY"), TEXT("MOVIEACCUM"), TEXT("MOVIERES") };
+	while ( *Cmd == ' ' )
+		Cmd++;
+	for ( INT i = 0; i < ARRAY_COUNT(Names); i++ )
+		if ( appStrnicmp(Cmd, Names[i], appStrlen(Names[i])) == 0 )
+			return 1;
+	return 0;
+}
+
+/*-----------------------------------------------------------------------------
+	The mouse through a pause (DemoPauseMouse).
+
+	In a window, the game lets go of the mouse when the level is paused
+	(UGameEngine::Tick, once, at the start of the first tick that finds it
+	paused) and takes it again when the pause ends: a paused demo cannot be
+	looked around in, and the pointer leaves the window. With the setting
+	on, while a demo plays, the mouse is taken again right after the game
+	let go of it. Not while a menu shows its pointer (bShowWindowsMouse);
+	taken again when the menu closes with the pause still on. Never outside
+	a demo, never in full screen (where the game keeps it anyway).
+-----------------------------------------------------------------------------*/
+
+void MM_DEVICE::MMPauseMouseFrame()
+{
+	static INT Frames = 0;       // frames in a row the mouse was wanted through a pause
+	const UBOOL Want = DemoPauseMouse && GMMInDemo && !GIsEditor && Viewport && Viewport->Actor && Viewport->Actor->Level
+		&& Viewport->Actor->Level->Pauser != TEXT("") && !Viewport->bShowWindowsMouse && !Viewport->IsFullscreen();
+	if ( !Want )
+	{
+		Frames = 0;
+		return;
+	}
+	// The second frame is the first after the game let go; the fourth, in
+	// case the pause was set after this frame's Lock and it let go a tick later.
+	++Frames;
+	if ( Frames == 2 || Frames == 4 )
+		Viewport->SetMouseCapture(1, 1, 1);
+	if ( Frames == 2 )
+		debugf(TEXT("%ls: demo paused - the mouse stays with the view"), MM_LOG);
+}
+
 // In a net game nothing of the game's own code is changed: the engine's
 // tick, UTexture::Tick and Render.dll's clock are put back as they were,
 // and the take clock is let go. True while that is so.
@@ -573,7 +654,7 @@ static UBOOL MMTimeNetGame()
 
 // As a frame starts to be drawn: the viewport's time stamp, which animated
 // textures go by, becomes the texture clock's (see the top).
-void UOpenGLRenderDevice::MMTimeTexture()
+void MM_DEVICE::MMTimeTexture()
 {
 	if (!Viewport)
 		return;
@@ -614,7 +695,7 @@ void UOpenGLRenderDevice::MMTimeTexture()
 	Viewport->CurrentTime = FTime(MMTime::TexTime);
 }
 
-// Right before the buffer swap.
+#ifndef MMD3D11
 /*-----------------------------------------------------------------------------
 	The frame queue. An OpenGL driver lets the game run ahead of the graphics
 	card, often two or three frames, and every frame waiting in that queue is
@@ -659,7 +740,7 @@ namespace MMQueue
 	}
 }
 
-void UOpenGLRenderDevice::MMQueueAfterSwap()
+void MM_DEVICE::MMQueueAfterSwap()
 {
 	using namespace MMQueue;
 	const INT Depth = Clamp(MaxFramesQueued, 0, 2);
@@ -692,6 +773,7 @@ void UOpenGLRenderDevice::MMQueueAfterSwap()
 	GMMQueueLastWait = MMTime::Now() - T0;
 	Note(GMMQueueLastWait);
 }
+#endif
 
 /*-----------------------------------------------------------------------------
 	How frames reach the screen, said in the log whenever it changes; and
@@ -716,14 +798,19 @@ namespace MMPresent
 	static INT     Yaw0 = 0;
 }
 
-void UOpenGLRenderDevice::MMPresentFrame()
+void MM_DEVICE::MMPresentFrame()
 {
 	using namespace MMPresent;
 	if (GIsEditor || !Viewport)
 		return;
 
-	FString Now = FString::Printf(TEXT("MMOpenGL: frames reach the screen through %s; SwapInterval %d (0 = no vsync), MaxFramesQueued %d, frame limit %.2f, %s"),
+#ifdef MMD3D11
+	FString Now = FString::Printf(TEXT("%ls: SwapInterval %d (0 = no vsync), frame limit %.2f, %ls"), MM_LOG,
+		SwapInterval, FrameLimit, Viewport->IsFullscreen() ? TEXT("fullscreen") : TEXT("windowed"));
+#else
+	FString Now = FString::Printf(TEXT("%ls: frames reach the screen through %s; SwapInterval %d (0 = no vsync), MaxFramesQueued %d, frame limit %.2f, %s"), MM_LOG,
 		MMPresentDXGI() ? TEXT("a DXGI swap chain") : TEXT("OpenGL's SwapBuffers"), SwapInterval, Clamp(MaxFramesQueued, 0, 2), FrameLimit, Viewport->IsFullscreen() ? TEXT("fullscreen") : TEXT("windowed"));
+#endif
 	if (Now != Said)
 	{
 		Said = Now;
@@ -788,7 +875,7 @@ void UOpenGLRenderDevice::MMPresentFrame()
 		}
 		Phase = 1;
 		PhaseStart = T;
-		debugf(NAME_Init, TEXT("MMOpenGL: present test: %s, %d s"), *L->URL.Map, TestSeconds);
+		debugf(NAME_Init, TEXT("%ls: present test: %s, %d s"), MM_LOG, *L->URL.Map, TestSeconds);
 	}
 
 	// held on the spot, the view turning steadily
@@ -800,8 +887,10 @@ void UOpenGLRenderDevice::MMPresentFrame()
 	if (Phase == 1 && T - PhaseStart >= 3.0)
 	{
 		MMTime::StatCount = MMTime::StatHead = 0;
+#ifndef MMD3D11
 		MMQueue::WaitCount = MMQueue::WaitHead = 0;
 		MMPresentStatsReset();
+#endif
 		Phase = 2;
 		PhaseStart = T;
 	}
@@ -810,7 +899,7 @@ void UOpenGLRenderDevice::MMPresentFrame()
 		Phase = 3;
 		debugf(NAME_Init, TEXT("%s"), *Said);
 		MMTimeExec(TEXT("MOVIESTATS"), *GLog);
-		debugf(NAME_Init, TEXT("MMOpenGL: present test done"));
+		debugf(NAME_Init, TEXT("%ls: present test done"), MM_LOG);
 		GIsRequestingExit = 1;
 	}
 }
@@ -820,7 +909,7 @@ UBOOL MMTimeUnpaced()
 	return MMTime::Hooked && MMTime::LockStep > 0.0 && MMTime::TakePace <= 0.0;
 }
 
-void UOpenGLRenderDevice::MMTimePace()
+void MM_DEVICE::MMTimePace()
 {
 	MMTimeSetup();
 	// (in a net game without the hook: the renderer paces, and the game's own
@@ -844,7 +933,11 @@ void UOpenGLRenderDevice::MMTimePace()
 		// Have the frame finished before waiting, so what is held is the
 		// finished picture: the swap then only shows it. (Left to the swap,
 		// the driver may still be drawing after the wait, by an uneven amount.)
+#ifdef MMD3D11
+		MMGpuFinish();
+#else
 		FOpenGLBase::glFinish();
+#endif
 		MMTime::Pace(Clamp<DOUBLE>(FrameLimit, 1.0, 1000.0));
 	}
 	else
@@ -852,7 +945,7 @@ void UOpenGLRenderDevice::MMTimePace()
 	MMTime::NoteSwap();
 }
 
-void UOpenGLRenderDevice::MMTimeExit()
+void MM_DEVICE::MMTimeExit()
 {
 	MMTime::Uninstall();
 	MMTexAnim::Uninstall();
@@ -866,8 +959,15 @@ void UOpenGLRenderDevice::MMTimeExit()
 // MOVIECLOCK <fps>   lock the world to 1/fps per frame (0 = back to real time)
 // MOVIECLOCK         say what it is doing
 // MOVIELIMIT <fps>   set the paced limiter (0 = off); same as FrameLimit in the settings
-UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
+UBOOL MM_DEVICE::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 {
+	// MOVIERENDERER: which renderer this is, by its class
+	// ("MMOpenGL.MMOpenGLRenderDevice"), for the mod's settings
+	if (ParseCommand(&Cmd, TEXT("MOVIERENDERER")))
+	{
+		Ar.Logf(TEXT("%ls: %ls"), MM_LOG, GetClass()->GetPathName());
+		return 1;
+	}
 	// MOVIEPACE <r>: a locked take draws at most r pictures per frame of
 	// its clock in a real frame's time (1 = real time with one picture a
 	// frame, 16 = real time with 16 motion blur pictures a frame, 0.5 = half;
@@ -879,7 +979,7 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		if (*Cmd)
 			MMTime::TakePace = Clamp<DOUBLE>(appAtof(Cmd), 0.0, 10000.0);
 		MMTime::Next = 0.0;
-		Ar.Logf(TEXT("MMOpenGL: take pace %f"), MMTime::TakePace);
+		Ar.Logf(TEXT("%ls: take pace %f"), MM_LOG, MMTime::TakePace);
 		return 1;
 	}
 	// MOVIETEXRATE <r>: while the clock is locked, textures animate r seconds
@@ -890,7 +990,7 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Cmd++;
 		if (*Cmd)
 			MMTime::TexRate = Clamp<DOUBLE>(appAtof(Cmd), 0.0, 100.0);
-		Ar.Logf(TEXT("MMOpenGL: texture rate %f"), MMTime::TexRate);
+		Ar.Logf(TEXT("%ls: texture rate %f"), MM_LOG, MMTime::TexRate);
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("MOVIECLOCK")))
@@ -903,12 +1003,12 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			DOUBLE Fps = appAtof(Cmd);
 			if (Fps > 0.0 && GMMOnline)
 			{
-				Say(Ar, TEXT("MMOpenGL: the take clock is not used in a net game"));
+				Say(Ar, FString::Printf(TEXT("%ls: the take clock is not used in a net game"), MM_LOG));
 				return 1;
 			}
 			if (Fps > 0.0 && !MMTime::Hooked)
 			{
-				Say(Ar, FString::Printf(TEXT("MMOpenGL: the take clock is not available (engine tick not hooked)")));
+				Say(Ar, FString::Printf(TEXT("%ls: the take clock is not available (engine tick not hooked)"), MM_LOG));
 				return 1;
 			}
 			if (Fps <= 0.0)
@@ -921,9 +1021,9 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			if (Fps > 0.0)
 				MMTime::LockedFrames = 0;   // counted from each lock; kept after unlocking to report
 			MMTime::Next = 0.0;
-			debugf(TEXT("MMOpenGL: take clock %s"), *(MMTime::LockStep > 0.0 ? FString::Printf(TEXT("locked at %f fps"), MMTime::LockFPS) : FString(TEXT("off (real time)"))));
+			debugf(TEXT("%ls: take clock %s"), MM_LOG, *(MMTime::LockStep > 0.0 ? FString::Printf(TEXT("locked at %f fps"), MMTime::LockFPS) : FString(TEXT("off (real time)"))));
 		}
-		Say(Ar, FString::Printf(TEXT("MMOpenGL: take clock %s, %d frames locked, paced limit %f, hooked %d"),
+		Say(Ar, FString::Printf(TEXT("%ls: take clock %s, %d frames locked, paced limit %f, hooked %d"), MM_LOG,
 			MMTime::LockStep > 0.0 ? TEXT("on") : TEXT("off"), (INT)MMTime::LockedFrames, FrameLimit, MMTime::Hooked ? 1 : 0));
 		return 1;
 	}
@@ -933,15 +1033,17 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		if (ParseCommand(&Cmd, TEXT("RESET")))
 		{
 			MMTime::StatCount = MMTime::StatHead = 0;
+#ifndef MMD3D11
 			MMQueue::WaitCount = MMQueue::WaitHead = 0;
 			MMPresentStatsReset();
-			Say(Ar, TEXT("MMOpenGL: frame stats cleared"));
+#endif
+			Say(Ar, FString::Printf(TEXT("%ls: frame stats cleared"), MM_LOG));
 			return 1;
 		}
 		INT N = MMTime::StatCount;
 		if (N < 10)
 		{
-			Say(Ar, FString::Printf(TEXT("MMOpenGL: not enough frames yet")));
+			Say(Ar, FString::Printf(TEXT("%ls: not enough frames yet"), MM_LOG));
 			return 1;
 		}
 		// (A plain array: no standard containers in files that include the
@@ -957,8 +1059,9 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		DOUBLE Mean = Sum / N, Var = 0.0;
 		for (INT i = 0; i < N; i++)
 			Var += (V[i] - Mean) * (V[i] - Mean);
-		Say(Ar, FString::Printf(TEXT("MMOpenGL: last %d frames: mean %.3f ms (%.2f fps), spread %.3f ms, 1%% %.3f, 50%% %.3f, 99%% %.3f, longest %.3f ms (limit %.2f)"),
+		Say(Ar, FString::Printf(TEXT("%ls: last %d frames: mean %.3f ms (%.2f fps), spread %.3f ms, 1%% %.3f, 50%% %.3f, 99%% %.3f, longest %.3f ms (limit %.2f)"), MM_LOG,
 			N, Mean, 1000.0 / Mean, appSqrt(Var / N), V[N / 100], V[N / 2], V[N * 99 / 100], V[N - 1], FrameLimit));
+#ifndef MMD3D11
 		// the frame-queue limit's waits, while it is on
 		const INT QN = MMQueue::WaitCount;
 		if (QN >= 10)
@@ -970,10 +1073,11 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 				QSum += V[i];
 			}
 			std::sort(V, V + QN);
-			Say(Ar, FString::Printf(TEXT("MMOpenGL: waits for the graphics card (MaxFramesQueued %d), last %d frames: mean %.3f ms, 50%% %.3f, 99%% %.3f, longest %.3f ms"),
+			Say(Ar, FString::Printf(TEXT("%ls: waits for the graphics card (MaxFramesQueued %d), last %d frames: mean %.3f ms, 50%% %.3f, 99%% %.3f, longest %.3f ms"), MM_LOG,
 				Clamp(MaxFramesQueued, 0, 2), QN, QSum / QN, V[QN / 2], V[QN * 99 / 100], V[QN - 1]));
 		}
 		MMPresentStats(Ar);
+#endif
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("MOVIELIMIT")))
@@ -982,7 +1086,7 @@ UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Cmd++;
 		if (*Cmd)
 			FrameLimit = Max(0.0f, (FLOAT)appAtof(Cmd));
-		Say(Ar, FString::Printf(TEXT("MMOpenGL: paced limit %f"), FrameLimit));
+		Say(Ar, FString::Printf(TEXT("%ls: paced limit %f"), MM_LOG, FrameLimit));
 		return 1;
 	}
 	return 0;

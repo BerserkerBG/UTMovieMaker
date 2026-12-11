@@ -29,7 +29,7 @@ var BM_Keeper Keeper;
 var BM_MatteState TexState;
 var int LastSerial;             // the number the last BM_Core was given
 var bool bLODOff;               // full mesh detail was asked for an effect (see MeshLOD)
-var bool bLODOurs;              // of MMOpenGL (MOVIEDETAIL), not with "mlmode"
+var bool bLODOurs;              // of our renderer (MOVIEDETAIL), not with "mlmode"
 var int LODWait;                // frames until it is sent again
 var int LastTag;                // the frame tag the renderer was given last
 var MM_Batch Batch;             // batch mode, when UTMovieMakerBatch.ini asks for it (see MM_Batch)
@@ -153,7 +153,7 @@ function MeshLOD(BM_Core C)
 	{
 		if (!bLODOff || --LODWait <= 0)
 		{
-			bLODOurs = InStr(ViewCommand("MOVIEDETAIL 2"), "MMOpenGL") == 0;
+			bLODOurs = class'MM_Core'.static.Ours(ViewCommand("MOVIEDETAIL 2"));
 			if (!bLODOurs)
 				ConsoleCommand("mlmode 0");
 			if (!bLODOff)
@@ -195,11 +195,11 @@ function Flush()
 	if (TexState != None && TexState.bFlushWanted)
 	{
 		TexState.bFlushWanted = false;
-		// MMOpenGL can throw away just its texture copies, which is
+		// Our renderers can throw away just their texture copies, which is
 		// all this needs; the game's FLUSH reloads every texture of the level
 		// at once (slow, and "PRECACHING" is shown) - fine now and then, not
 		// for every frame of a take with passes.
-		if (InStr(ViewCommand("MOVIEFLUSH"), "MMOpenGL: textures flushed") != 0)
+		if (InStr(class'MM_Core'.static.Said(ViewCommand("MOVIEFLUSH")), "textures flushed") != 0)
 			ConsoleCommand("FLUSH");
 	}
 }

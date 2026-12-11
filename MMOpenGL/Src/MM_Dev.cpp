@@ -21,6 +21,7 @@
 	  MMGL_FILLSTAT=1    the fill layer's draws per frame
 	  MMGL_BGNOBATCH=1   the matte and wire layers drawn draw by draw, the older way (for comparison)
 	  MMGL_MOTIONLOG=1   each fill picture's motion, read at once, next to what MOTION= reports
+	  MMGL_CPUYUV=1      a 4:2:0 video take's colours converted by the writer, not the card (for comparison)
 =============================================================================*/
 
 #include "OpenGLDrv.h"

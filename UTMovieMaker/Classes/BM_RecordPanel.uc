@@ -39,7 +39,7 @@ var UWindowCheckbox CbNote;
 var UWindowSmallButton BStart, BDefaults, BOpen;
 var string OpenSaid;            // what Open found, shown in place of the next take's folder for a while
 var int OpenSaidFrames;
-var UWindowCheckbox CbBlur, CbFill, CbHear, CbSmall, CbUnpause, CbHudLock;
+var UWindowCheckbox CbBlur, CbFill, CbHear, CbUnpause, CbHudLock, CbAll;
 var UWindowCheckbox CbSmooth, CbMove, CbRot, CbSteps, CbSteady, CbNoRoll;
 var UWindowLabelControl SmoothInfo;
 // Passes (BM_PassSettings): a row for each effect - its box
@@ -54,7 +54,7 @@ var BM_Edit PathBox, NameBox;
 var BM_Edit ResWBox, ResHBox;
 var UWindowLabelControl ResX, Ratio;
 var UWindowLabelControl RecNow;   // Start Recording's label
-var string Renderer;        // what the renderer said of the next take; "" if it is not MMOpenGL
+var string Renderer;        // what the renderer said of the next take; "" if it is not ours
 var int AskWait;            // frames until the renderer is asked again
 var string NextInText;      // the folder the next take goes into, in full
 
@@ -85,6 +85,8 @@ function Created()
 	SetWhole(1, 1);
 	AddPick(2, "Recording speed", "Fast as possible|Real time",
 		"(Demos) It limits how fast the game runs while recording. Real time: the recording process attempts to run the game in real time. Fast as possible: no limit, as fast as your PC can handle.");
+	CbAll = AddCheck("Use all hardware resources",
+		"Records as fast as your computer's hardware resources can handle. Your computer may feel slower until the recording ends.");
 	AddPick(7, "Stop recording", "When demo ends|When cam path ends|After a set length|Only when I stop it",
 		"(Demos) Set a condition to automatically stop recording. It can also work with BersCam mod.");
 	SameLine();
@@ -102,7 +104,8 @@ function Created()
 
 	AddHead("Output");
 	AddPick(1, "Output Format", "MPEG-4 video (.mp4)"
-		$ "|H.264 video, NVIDIA (.mp4)|H.265 video, NVIDIA (.mp4)|AV1 video, NVIDIA RTX 40+ (.mp4)|H.264 video, AMD (.mp4)|H.265 video, AMD (.mp4)|AV1 video, AMD RX 7000+ (.mp4)"
+		$ "|H.264 video, NVIDIA (.mp4)|H.265 video, NVIDIA (.mp4)|AV1 video, NVIDIA RTX 40+ (.mp4)"
+		$ "|H.264 video, AMD/Intel (.mp4)|H.265 video, AMD/Intel (.mp4)|AV1 video, AMD 7000+/Intel Arc (.mp4)"
 		$ "|MagicYUV video (.avi)|UT Video video (.avi)|FFV1 video (.mkv)|ProRes 4444 video (.mov)|DNxHR 444 video (.mov)|H.264 video (.mp4)|H.265 video (.mp4)"
 		$ "|PNG images|JPG images",
 		"Specify the Video codec or Image format as the final output.");
@@ -111,8 +114,6 @@ function Created()
 		"Control the quality of the output, if the format supports it. Higher quality = bigger file size.");
 	RowById(2).Quantum = 1.0;
 	SetWhole(2, 1);
-	CbSmall = AddCheck("Compress videos",
-		"Compresses the final output for smaller file size, if the format supports it.");
 	AddPick(10, "Resolution", "Use game resolution|Custom (Demos only)",
 		"Demos only. You can record demos at any custom resolution and ratio.");
 	PickW[NumPicks - 1] = 120;   // narrower: the size boxes follow it
@@ -263,12 +264,12 @@ function OpenFolder()
 	if (P == "")
 		P = "..\\MovieMakerRecordings";
 	S = GetPlayerOwner().ConsoleCommand("MOVIECAPTURE OPEN PATH=\"" $ P $ "\"");
-	if (InStr(S, "MMOpenGL: no folder") == 0)
+	if (InStr(class'MM_Core'.static.Said(S), "no folder") == 0)
 	{
 		OpenSaid = "No output folder yet: your first recording makes it.";
 		OpenSaidFrames = 300;
 	}
-	else if (InStr(S, "MMOpenGL: opened") != 0)
+	else if (InStr(class'MM_Core'.static.Said(S), "opened") != 0)
 		Log("UTMOVIEMAKER: open folder:" @ S);
 }
 
@@ -523,8 +524,8 @@ static function int FormatOfPick(int i)
 		case 1: return 10;   // NVIDIA
 		case 2: return 11;
 		case 3: return 12;
-		case 4: return 16;   // AMD
-		case 5: return 17;
+		case 4: return 16;   // AMD/Intel: AMD's encoder on Windows, VA-API on
+		case 5: return 17;   // Linux (the renderer picks; 19-21 are the same)
 		case 6: return 18;
 		case 7: return 5;    // MagicYUV
 		case 8: return 6;    // UT Video
@@ -543,6 +544,8 @@ static function int PickOfFormat(int F)
 {
 	local int i;
 
+	if (F >= 19 && F <= 21)
+		F -= 3;
 	for (i = 0; i < 16; i++)
 		if (FormatOfPick(i) == F)
 			return i;
@@ -700,10 +703,10 @@ function SyncMore()
 			LibsSay = GetPlayerOwner().ConsoleCommand("MOVIECAPTURE LIBS");
 			bLive = LiveOn(GetPlayerOwner().ConsoleCommand("MOVIELIVE"));
 			if (!RowSliderBusy(13))
-				NoteScale = float(GetPlayerOwner().ConsoleCommand("get MMOpenGL.MMOpenGLRenderDevice NoteScale"));
+				NoteScale = float(GetPlayerOwner().ConsoleCommand("get" @ class'MM_Core'.static.Dev(GetPlayerOwner()) @ "NoteScale"));
 			if (!RowSliderBusy(14))
-				NoteTop = float(GetPlayerOwner().ConsoleCommand("get MMOpenGL.MMOpenGLRenderDevice NoteTop"));
-			bNoteOn = GetPlayerOwner().ConsoleCommand("get MMOpenGL.MMOpenGLRenderDevice NoteOn") ~= "True";
+				NoteTop = float(GetPlayerOwner().ConsoleCommand("get" @ class'MM_Core'.static.Dev(GetPlayerOwner()) @ "NoteTop"));
+			bNoteOn = GetPlayerOwner().ConsoleCommand("get" @ class'MM_Core'.static.Dev(GetPlayerOwner()) @ "NoteOn") ~= "True";
 		}
 		AskWait = 30;
 	}
@@ -737,10 +740,10 @@ function SyncMore()
 	else
 		Ratio.SetText(int(Root.RealWidth) $ "x" $ int(Root.RealHeight) $ "   " $ RatioText(Root.RealWidth, Root.RealHeight));
 
-	SyncCheck(CbSmall, class'MM_Core'.default.bCompressVideos);
-	LockCheck(CbSmall, !bOurs);
 	SyncCheck(CbUnpause, class'MM_Core'.default.bUnpauseOnRecord);
 	LockCheck(CbUnpause, !bOurs);
+	SyncCheck(CbAll, class'MM_Core'.default.bAllHardware);
+	LockCheck(CbAll, !bOurs);
 	SyncCheck(CbHear, class'MM_Core'.default.bHearTake);
 	LockCheck(CbHear, !bOurs || class'MM_Core'.static.SoundMode() == 0);
 	SyncCheck(CbBlur, class'MM_Core'.default.bMotionBlur);
@@ -804,7 +807,7 @@ function SyncMore()
 	}
 	else
 	{
-		Next.SetText("Takes need the MMOpenGL renderer: pick it in Preferences > Video.");
+		Next.SetText("Takes need the" @ class'MM_Core'.static.RendererNames(GetPlayerOwner()) @ "renderer.");
 		Next.SetTextColor(Red);
 		NextInText = "";
 	}
@@ -812,12 +815,14 @@ function SyncMore()
 	// without MMOpenGL or MMOpenAL: the whole tab, and why (not while a take
 	// runs: its Stop button stays)
 	// and without MMOpenGL's video libraries (its System\MMOpenGL folder)
-	bAllOff = !bRec && !bLive && (!bOurs || !bHasAudio || InStr(LibsSay, "MMOpenGL: no video libraries") == 0);
+	bAllOff = !bRec && !bLive && (!bOurs || !bHasAudio || InStr(class'MM_Core'.static.Said(LibsSay), "no video libraries") == 0);
 	OffWhy = "";
+	bOffVideo = false;
+	bOffAudio = false;
 	if (bAllOff && bOurs && bHasAudio)
-		OffWhy = "Movie Maker needs MMOpenGL's video libraries, the MMOpenGL folder in System:" @ Mid(LibsSay, InStr(LibsSay, " - ") + 3) $ ". Put the folder from the package back.";
+		OffWhy = "Movie Maker needs the video libraries, the MMOpenGL folder in System:" @ Mid(LibsSay, InStr(LibsSay, " - ") + 3) $ ". Put the folder from the package back.";
 	else if (bAllOff)
-		OffWhy = class'MM_Core'.static.WhyLocked(GetPlayerOwner(), "Movie Maker", bOurs, bHasAudio);
+		LockFor("Movie Maker", bOurs, bHasAudio);
 }
 
 // Whether row Id's slider is being dragged (its value then is the panel's).
@@ -838,9 +843,9 @@ function SetNote(string Prop, float V)
 	if (GetPlayerOwner() == None || Renderer == "")
 		return;
 	if (Prop == "NoteOn")
-		GetPlayerOwner().ConsoleCommand("set MMOpenGL.MMOpenGLRenderDevice NoteOn" @ string(V > 0.5));
+		GetPlayerOwner().ConsoleCommand("set" @ class'MM_Core'.static.Dev(GetPlayerOwner()) @ "NoteOn" @ string(V > 0.5));
 	else
-		GetPlayerOwner().ConsoleCommand("set MMOpenGL.MMOpenGLRenderDevice" @ Prop @ V);
+		GetPlayerOwner().ConsoleCommand("set" @ class'MM_Core'.static.Dev(GetPlayerOwner()) @ Prop @ V);
 	if (bNoteOn && !bLive && (Recorder() == None || !Recorder().bRecording))
 		GetPlayerOwner().ConsoleCommand("MOVIENOTE REC FOR=3 | Recording | The recording's text, as it will be");
 }
@@ -848,7 +853,8 @@ function SetNote(string Prop, float V)
 // MOVIELIVE's answer: whether a live recording runs.
 function bool LiveOn(string S)
 {
-	return InStr(S, "MMOpenGL: live recording ") == 0 && S != "MMOpenGL: live recording off" && InStr(S, " done - ") < 0;
+	S = class'MM_Core'.static.Said(S);
+	return InStr(S, "live recording ") == 0 && S != "live recording off" && InStr(S, " done - ") < 0;
 }
 
 function Act(UWindowDialogControl C, byte E)
@@ -906,7 +912,7 @@ function Act(UWindowDialogControl C, byte E)
 		class'MM_Core'.default.bMotionBlur = false;
 		class'MM_Core'.default.bHearTake = false;
 		class'MM_Core'.default.bUnpauseOnRecord = true;
-		class'MM_Core'.default.bCompressVideos = true;
+		class'MM_Core'.default.bAllHardware = false;
 		class'MM_Core'.default.BlurSamples = 10;
 		class'MM_Core'.default.BlurShutter = 200.0;
 		class'MM_Core'.default.BlurCurve = 1;
@@ -976,11 +982,6 @@ function Act(UWindowDialogControl C, byte E)
 		SetNote("NoteOn", float(bNoteOn));
 		return;
 	}
-	else if (C == CbSmall)
-	{
-		class'MM_Core'.default.bCompressVideos = CbSmall.bChecked;
-		class'MM_Core'.static.StaticSaveConfig();
-	}
 	else if (C == CbHudLock)
 	{
 		class'MM_Core'.default.bHudLock = CbHudLock.bChecked;
@@ -989,6 +990,11 @@ function Act(UWindowDialogControl C, byte E)
 	else if (C == CbUnpause)
 	{
 		class'MM_Core'.default.bUnpauseOnRecord = CbUnpause.bChecked;
+		class'MM_Core'.static.StaticSaveConfig();
+	}
+	else if (C == CbAll)
+	{
+		class'MM_Core'.default.bAllHardware = CbAll.bChecked;
 		class'MM_Core'.static.StaticSaveConfig();
 	}
 	else if (C == CbHear)

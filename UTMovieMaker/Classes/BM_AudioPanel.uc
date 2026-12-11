@@ -11,7 +11,7 @@
 // (MOVIEAUDIO APPLY). While a take records the tab is locked: a take mixes
 // with every sound channel the driver has, and its settings are saved as
 // they were. With another audio driver in use the tab is locked, and says
-// so at its top with Change (see BM_Kit.AddDriverNote).
+// so in a box at its top, with Change Audio Driver (see BM_Kit.LockFor).
 //=============================================================================
 class BM_AudioPanel extends BM_Kit;
 
@@ -67,7 +67,6 @@ function Created()
 {
 	Super.Created();
 
-	AddDriverNote("AudioDevice", DEV, "MMOpenAL audio driver", "-changesound");
 	AddHead("Stereo");
 	AddPick(P_Mix, "Mix for", "Headphones (HRTF)|Speakers (stereo)",
 		"Headphones = 3D sound that follows where each sound is. Speakers = plain stereo panning.");
@@ -354,7 +353,7 @@ function SyncMore()
 	bAllOff = !bOurs || bTaking || !bRead;
 	OffWhy = "";
 	if (!bOurs && !bTaking)
-		OffWhy = class'MM_Core'.static.WhyLocked(GetPlayerOwner(), "Audio Settings", true, false);
+		LockFor("Audio Settings", true, false);
 	if (Note == None)
 		return;
 	if (bTaking)

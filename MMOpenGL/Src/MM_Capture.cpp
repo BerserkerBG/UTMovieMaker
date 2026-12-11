@@ -22,10 +22,31 @@
 	Frame tags (MOVIEFRAMETAG) let the mod confirm that the frame read back
 	is the one it set up. MMCaptureExec also parses the pass, look and
 	layer commands (MOVIEWIRE, MOVIEMATTE..., MOVIEFILL, MOVIERES, ...).
+
+	Shared with MMD3D11 (built there with MMD3D11 defined): it reads the
+	frames back through MMRead (MMD3D11Capture.cpp) instead of the PBOs.
+	Depth maps are read through MMRead too (MMD3D11Depth.cpp), the
+	pictures behind the scenes through MMBgReadLast (MMD3D11Layers.cpp), and
+	motion blur is added up on the card, with the motion fill, by
+	MMD3D11Blur.cpp.
 =============================================================================*/
 
+#ifdef MMD3D11
+#include "Precomp.h"
+#include "MMD3D11RenderDevice.h"
+#include "MMShared.h"
+#define MM_LOG TEXT("MMD3D11")
+#define MM_DEVICE UMMD3D11RenderDevice
+#define MM_WIRE_OK 1
+#define MM_LAYERS_OK 1
+#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#define MM_LOG TEXT("MMOpenGL")
+#define MM_DEVICE UOpenGLRenderDevice
+#define MM_WIRE_OK (FOpenGLBase::glPolygonMode != nullptr)
+#define MM_LAYERS_OK (GetContextType() == CONTEXTTYPE_GL3)
+#endif
 #include "MM_Capture.h"
 #include <string.h>
 
@@ -54,7 +75,9 @@ INT    GMMHudLock = 0, GMMHudFilter = 0;
 FLOAT  GMMHudScale = 1.f;
 UBOOL  GMMResActive = 0;
 INT    GMMResSavedX = 0, GMMResSavedY = 0;
+#ifndef MMD3D11
 GLuint GMMResFBO = 0, GMMResTex = 0;
+#endif
 INT    GMMResFboW = 0, GMMResFboH = 0;
 INT    GMMResSettle = 0;
 UBOOL  GMMDepthView = 0, GMMDepthViewNow = 0;
@@ -64,7 +87,7 @@ UBOOL  GMMDepthViewShown = 0;
 // Whether a 2D draw is dropped: after the depth view, or after the world with
 // MOVIEHUD 0. Menus and the console still draw, so the game stays usable;
 // they are detected by the console's property names (looked up once).
-UBOOL UOpenGLRenderDevice::MMHudHidden()
+UBOOL MM_DEVICE::MMHudHidden()
 {
 	if ( !GMMDepthViewShown && !(GMMHideHud && GMMWorldDone) )
 		return 0;
@@ -90,7 +113,7 @@ UBOOL UOpenGLRenderDevice::MMHudHidden()
 
 // The world is drawn (up to the weapon, or all of it): read the depth for a
 // depth map and draw the depth view. Once per frame.
-void UOpenGLRenderDevice::MMDepthPoint()
+void MM_DEVICE::MMDepthPoint()
 {
 	if ( GMMDepthGot )
 		return;
@@ -105,12 +128,18 @@ FLOAT GMMFillGap = 0.0f;            // the command's GAP=<time since the pass's 
 namespace MMCapDev
 {
 	static UBOOL   bOn = 0;
+#ifndef MMD3D11
 	static GLuint  Pbo[2]   = { 0, 0 };
 	static GLsync  Fence[2] = { nullptr, nullptr };
+#endif
 	static INT     W[2] = { 0, 0 }, H[2] = { 0, 0 };
 	static INT     Size[2] = { 0, 0 };        // bytes allocated per buffer
 	static UBOOL   Valid[2] = { 0, 0 };
 	static UBOOL   Skipped[2] = { 0, 0 };     // not read back with the frame (GMMReadSkip)
+	static UBOOL   Yuv[2] = { 0, 0 };         // read back as NV12 (TakeYuv)
+	// A 4:2:0 video format on OpenGL 3.3: the take's own pictures are made
+	// NV12 on the graphics card and read back so (MMGpuYuv..., MM_GpuBlur.cpp).
+	static UBOOL   TakeYuv = 0;
 	static INT     Cur  = 0;                  // the buffer the next frame goes into
 	static INT     Last = -1;                 // the buffer holding the frame just drawn
 	// Which frame each buffer holds: the frame tag (MOVIEFRAMETAG) it was
@@ -133,15 +162,19 @@ namespace MMCapDev
 	// Depth maps (DEPTH=1): the depth buffer of every frame, read like the
 	// picture into two buffers; MOVIESHOT ... DEPTH saves the last one.
 	static UBOOL   DepthOn = 0;
+#ifndef MMD3D11
 	static GLuint  DPbo[2] = { 0, 0 };
 	static GLsync  DFence[2] = { nullptr, nullptr };
+#endif
 	static INT     DW[2] = { 0, 0 }, DH[2] = { 0, 0 }, DSize[2] = { 0, 0 };
 	static UBOOL   DValid[2] = { 0, 0 };
 	static INT     DCur = 0, DLast = -1;
+#ifndef MMD3D11
 	static GLuint  DFbo = 0, DRb = 0;         // a picture-sized depth buffer to shrink or resolve into
 	static INT     DRbW = 0, DRbH = 0;
 	static GLuint  DFboBig = 0, DRbBig = 0;   // multisampled and supersampled: resolved here at full size first
 	static INT     DRbBigW = 0, DRbBigH = 0;
+#endif
 	static UBOOL   DFailed = 0;
 	static INT     DepthQueued = 0;
 	// How depth maps are made (MOVIEDEPTHSET; Far is CaptureDepthRange until it is set).
@@ -287,9 +320,29 @@ UBOOL MMShowThisFrame()
 namespace MMCapDev
 {
 	// The last frame read, out of its buffer: RGBA rows bottom-up (from
-	// MMCap::NewFrame). Null: Error says why.
-	static uint8_t* ReadLastFrame(FString& Error)
+	// MMCap::NewFrame), or NV12 when it was read so (*bYuv set). Null: Error
+	// says why.
+	static uint8_t* ReadLastFrame(FString& Error, UBOOL* bYuv = nullptr)
 	{
+		if (bYuv)
+			*bYuv = 0;
+#ifdef MMD3D11
+		const INT i = Last;
+		uint8_t* Pixels = MMCap::NewFrame((size_t)W[i] * H[i] * 4);
+		if (!Pixels)
+		{
+			Error = TEXT("out of memory");
+			return nullptr;
+		}
+		// (not read back with the frame: from its copy on the graphics card)
+		if (Skipped[i] ? !MMGpuBlurReadLast(Pixels, W[i], H[i]) : !MMRead::Take(0, i, Pixels, W[i], H[i]))
+		{
+			MMCap::FreeFrame(Pixels);
+			Error = TEXT("could not read the frame back from the graphics card");
+			return nullptr;
+		}
+		return Pixels;
+#else
 		const INT i = Last;
 		if (Fence[i])
 		{
@@ -297,7 +350,8 @@ namespace MMCapDev
 			FOpenGLBase::glDeleteSync(Fence[i]);
 			Fence[i] = nullptr;
 		}
-		const size_t Bytes = (size_t)W[i] * H[i] * 4;
+		const UBOOL bNv12 = Yuv[i] && !Skipped[i];
+		const size_t Bytes = bNv12 ? (size_t)MMGpuYuvBytes(W[i], H[i]) : (size_t)W[i] * H[i] * 4;
 		uint8_t* Pixels = MMCap::NewFrame(Bytes);
 		if (!Pixels)
 		{
@@ -333,7 +387,10 @@ namespace MMCapDev
 			Error = TEXT("could not read the frame back from the graphics card");
 			return nullptr;
 		}
+		if (bYuv)
+			*bYuv = bNv12;
 		return Pixels;
+#endif
 	}
 
 	// MOTION BLUR. A pass's frames are added up (MOVIEACCUM) and the pass's
@@ -460,7 +517,7 @@ namespace MMCapDev
 		A.WSum = 0.0f;
 	}
 
-	// The same on the graphics card (MM_GpuBlur.cpp), when it can.
+	// The same on the graphics card (MM_GpuBlur.cpp, MMD3D11Blur.cpp), when it can.
 	static UBOOL GpuAdd(const TCHAR* Pass, INT Layer, FLOAT Weight)
 	{
 		Tables();
@@ -468,8 +525,13 @@ namespace MMCapDev
 		if (Layer < 0)
 			return MMGpuBlurAdd(Pass, 0, 0, 0, 0, FPlane(0, 0, 0, 0), Weight, ToLinear, B);
 		FMMBgLayer& L = GMMBg[Layer];
+#ifdef MMD3D11
+		if (L.Last >= 0)
+			return MMGpuBlurAddLayer(Pass, Layer, Weight, ToLinear, B, L.Transparent);
+#else
 		if (L.Last >= 0 && L.DownTex)
 			return MMGpuBlurAdd(Pass, L.DownTex, L.DW, L.DH, 0, FPlane(0, 0, 0, 0), Weight, ToLinear, B, L.Transparent);
+#endif
 		// no such picture this frame: its background colour
 		return MMGpuBlurAdd(Pass, 0, Last >= 0 ? W[Last] : 0, Last >= 0 ? H[Last] : 0, 1,
 			FPlane(L.Clear.X, L.Clear.Y, L.Clear.Z, L.Transparent ? 0.0f : 1.0f), Weight, ToLinear, B, L.Transparent);
@@ -534,11 +596,17 @@ namespace MMCapDev
 		MMCap::FreeFrame(C);
 	}
 
-	static uint8_t* GpuResolve(const TCHAR* Pass, INT& OutW, INT& OutH)
+	// (bYuv: as NV12, where the card can - OpenGL)
+	static uint8_t* GpuResolve(const TCHAR* Pass, INT& OutW, INT& OutH, UBOOL bYuv = 0)
 	{
 		Tables();
+#ifdef MMD3D11
 		return MMGpuBlurResolve(Pass, OutW, OutH, (FLOAT)BlurG(), BlurBright ? BlurMode : 0, ToLinear,
 			BlurBright ? BoostTab : nullptr, BoostY);
+#else
+		return MMGpuBlurResolve(Pass, OutW, OutH, (FLOAT)BlurG(), BlurBright ? BlurMode : 0, ToLinear,
+			BlurBright ? BoostTab : nullptr, BoostY, bYuv);
+#endif
 	}
 
 	static void FreeAccums()
@@ -566,9 +634,12 @@ namespace MMLive
 	// thread waits for the card or copies a picture: a frame costs it only
 	// the read's queueing, whatever the window's size.
 	static const INT Ring = 3;
+#ifndef MMD3D11
 	static GLuint  Pbo[Ring] = {};
 	static GLsync  Fence[Ring] = {};
+#endif
 	static INT     Size[Ring] = {};
+	static UBOOL   Yuv[Ring] = {};        // read back as NV12 (MMCapDev::TakeYuv)
 	static INT     State[Ring] = {};      // 0 free, 1 being read back, 2 being copied out
 	static INT     Count[Ring] = {};      // frames of the file the picture fills
 	static INT     PW[Ring] = {}, PH[Ring] = {};
@@ -590,11 +661,16 @@ UBOOL MMCaptureOn()
 }
 
 // From Unlock, after the frame is finished and right before the swap.
-void UOpenGLRenderDevice::MMCaptureFrame()
+void MM_DEVICE::MMCaptureFrame()
 {
 	using namespace MMCapDev;
+#ifdef MMD3D11
+	if (!bOn || !Viewport)
+		return;
+#else
 	if (!bOn || !GL || !Viewport)
 		return;
+#endif
 	const INT SizeX = Viewport->SizeX, SizeY = Viewport->SizeY;
 	if (SizeX <= 0 || SizeY <= 0)
 		return;
@@ -603,6 +679,18 @@ void UOpenGLRenderDevice::MMCaptureFrame()
 		MMLiveFrame(SizeX, SizeY);
 		return;
 	}
+#ifdef MMD3D11
+	// the finished picture, as it goes to the window, into buffer Cur - read
+	// back as it is made, unless a take's motion blur adds its frames up on
+	// the graphics card (then only the average comes back)
+	const INT i = Cur;
+	const UBOOL bRead = !GMMReadSkip || !MMGpuBlurOn();
+	if (bRead && !MMRead::Copy(0, i, SizeX, SizeY))
+		return;
+	Skipped[i] = !bRead;
+	// (and kept on the graphics card for the motion blur: MMD3D11Blur.cpp)
+	MMGpuBlurTake(SizeX, SizeY);
+#else
 	const INT i = Cur, Bytes = SizeX * SizeY * 4;
 
 	if (!Pbo[0])
@@ -612,9 +700,12 @@ void UOpenGLRenderDevice::MMCaptureFrame()
 	FOpenGLBase::glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_EXT, &PrevRead);
 	FOpenGLBase::glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &PrevPack);
 
-	// the window: the finished picture (or, at a recording resolution of its
-	// own, the buffer the picture was made in at that size)
+	// the window: the finished picture - in DXGI presentation's stage when
+	// that presents (GMMPresentFBO; the window's own buffer is then never
+	// drawn) - or, at a recording resolution of its own, the buffer the
+	// picture was made in at that size
 	const UBOOL FromRes = GMMResActive && GMMResFBO && GMMResFboW == SizeX && GMMResFboH == SizeY;
+	const GLuint From = FromRes ? GMMResFBO : GMMPresentFBO;
 	// Read back as it is made, unless a take's motion blur adds its frames
 	// up on the graphics card: there only the average comes back, and this
 	// frame is kept on the card (MMGpuBlurTake, below) for anything else.
@@ -622,26 +713,40 @@ void UOpenGLRenderDevice::MMCaptureFrame()
 	if (Fence[i])
 		FOpenGLBase::glDeleteSync(Fence[i]);
 	Fence[i] = nullptr;
+	// (kept on the graphics card for the motion blur, and made NV12 from
+	// there: MM_GpuBlur.cpp)
+	if (GetContextType() == CONTEXTTYPE_GL3)
+		MMGpuBlurTake(From, SizeX, SizeY);
+	Yuv[i] = 0;
 	if (bRead)
 	{
+		const UBOOL bNv12 = TakeYuv && GetContextType() == CONTEXTTYPE_GL3;
+		const INT Want = bNv12 ? MMGpuYuvBytes(SizeX, SizeY) : Bytes;
 		FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, Pbo[i]);
-		if (Size[i] != Bytes)
+		if (Size[i] != Want)
 		{
-			FOpenGLBase::glBufferData(GL_PIXEL_PACK_BUFFER, Bytes, nullptr, GL_STREAM_READ);
-			Size[i] = Bytes;
+			FOpenGLBase::glBufferData(GL_PIXEL_PACK_BUFFER, Want, nullptr, GL_STREAM_READ);
+			Size[i] = Want;
 		}
-		FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, FromRes ? GMMResFBO : 0);
-		FOpenGLBase::glReadPixels(0, 0, SizeX, SizeY, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		if (bNv12 && MMGpuYuvReadLast(SizeX, SizeY, nullptr))
+			Yuv[i] = 1;
+		else
+		{
+			if (Size[i] != Bytes)
+			{
+				FOpenGLBase::glBufferData(GL_PIXEL_PACK_BUFFER, Bytes, nullptr, GL_STREAM_READ);
+				Size[i] = Bytes;
+			}
+			FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, From);
+			FOpenGLBase::glReadPixels(0, 0, SizeX, SizeY, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		}
 		Fence[i] = FOpenGLBase::glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 	}
 	Skipped[i] = !bRead;
 
 	FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)PrevPack);
 	FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, (GLuint)PrevRead);
-
-	// (and kept on the graphics card for the motion blur: MM_GpuBlur.cpp)
-	if (GetContextType() == CONTEXTTYPE_GL3)
-		MMGpuBlurTake(FromRes ? GMMResFBO : 0, SizeX, SizeY);
+#endif
 
 	W[i] = SizeX;
 	H[i] = SizeY;
@@ -653,8 +758,10 @@ void UOpenGLRenderDevice::MMCaptureFrame()
 		GMMResSettle--;
 	Last = i;
 	Cur = i ^ 1;
-	MMCaptureBg();   // the pictures behind the scenes (MM_Background.cpp)
+	MMCaptureBg();   // the pictures behind the scenes (MM_Background.cpp, MMD3D11Layers.cpp)
 }
+
+#ifndef MMD3D11
 
 // From EndFlash, with the world drawn and nothing over it yet: the depth
 // buffer into one of two buffers (see DepthOn; MMCaptureDepthCommit at the
@@ -665,7 +772,7 @@ void UOpenGLRenderDevice::MMCaptureFrame()
 // the scene's own, or - with SSAA or MSAA - a picture-sized copy made here
 // (nearest sample: edges stay hard). Leaves the framebuffers bound as it found
 // them only if the caller puts them back.
-GLuint UOpenGLRenderDevice::MMDepthReadFrom(INT SizeX, INT SizeY, GLint Scissor)
+GLuint MM_DEVICE::MMDepthReadFrom(INT SizeX, INT SizeY, GLint Scissor)
 {
 	using namespace MMCapDev;
 	GLuint Src = 0;
@@ -741,7 +848,7 @@ GLuint UOpenGLRenderDevice::MMDepthReadFrom(INT SizeX, INT SizeY, GLint Scissor)
 	return ReadFrom;
 }
 
-void UOpenGLRenderDevice::MMCaptureDepth()
+void MM_DEVICE::MMCaptureDepth()
 {
 	using namespace MMCapDev;
 	if (!bOn || !DepthOn || !GL || !Viewport || DFailed)
@@ -783,7 +890,7 @@ void UOpenGLRenderDevice::MMCaptureDepth()
 	if (Err != GL_NO_ERROR)
 	{
 		if (!DFailed)
-			debugf(TEXT("MMOpenGL: the depth buffer could not be read (GL error 0x%x) - no depth maps"), Err);
+			debugf(TEXT("%ls: the depth buffer could not be read (GL error 0x%x) - no depth maps"), MM_LOG, Err);
 		DFailed = 1;
 		DValid[i] = 0;
 		return;
@@ -797,8 +904,38 @@ void UOpenGLRenderDevice::MMCaptureDepth()
 	DPending = 1;
 }
 
+#else
+// From EndFlash (or before the weapon), with the world drawn: the depth
+// into one of two buffers on the card (MMRead::CopyDepth, MMD3D11Depth.cpp),
+// the last one made at the frame's end (MMCaptureDepthCommit).
+void MM_DEVICE::MMCaptureDepth()
+{
+	using namespace MMCapDev;
+	if (!bOn || !DepthOn || !Viewport || DFailed)
+		return;
+	const INT SizeX = Viewport->SizeX, SizeY = Viewport->SizeY;
+	if (SizeX <= 0 || SizeY <= 0)
+		return;
+	const INT i = DCur;
+	DrawBatches();   // everything drawn so far into the depth buffer
+	if (!MMRead::CopyDepth(i, SizeX, SizeY))
+	{
+		if (!DFailed)
+			debugf(TEXT("%ls: the depth buffer could not be read - no depth maps"), MM_LOG);
+		DFailed = 1;
+		DValid[i] = 0;
+		return;
+	}
+	DW[i] = SizeX;
+	DH[i] = SizeY;
+	DValid[i] = 1;
+	DTagOf[i] = GMMResSettle > 0 ? -2 : GMMFrameTagDraw;
+	DPending = 1;
+}
+#endif
+
 // At the frame's end: the depth read during it is the last one.
-void UOpenGLRenderDevice::MMCaptureDepthCommit()
+void MM_DEVICE::MMCaptureDepthCommit()
 {
 	using namespace MMCapDev;
 	if (!DPending)
@@ -832,10 +969,21 @@ namespace MMCapDev
 	// A picture of a pass out: with motion blur, the pictures added up for
 	// the pass and this one, averaged; then to its file (or video). Pixels
 	// is taken over.
-	// (bAlpha: its alpha kept in the file, where the format has one - Alpha cutout)
-	static UBOOL PictureOut(const TCHAR* Pass, INT FrameNo, uint8_t* Pixels, INT PW, INT PH, FLOAT Weight, FString& Error, UBOOL bAlpha = 0)
+	// (bAlpha: its alpha kept in the file, where the format has one - Alpha
+	// cutout; bYuv: Pixels is NV12, for a 4:2:0 video - TakeYuv, never with
+	// the processor's motion blur)
+	static UBOOL PictureOut(const TCHAR* Pass, INT FrameNo, uint8_t* Pixels, INT PW, INT PH, FLOAT Weight, FString& Error, UBOOL bAlpha = 0, UBOOL bYuv = 0)
 	{
 		const size_t Bytes = (size_t)PW * PH * 4;
+		if (bYuv)
+		{
+			if (TakeFps <= 0.0 && MMTimeLockedFPS() > 0.0)
+				MMVid::SetFps(MMTimeLockedFPS());
+			FString File = FString::Printf(TEXT("%ls%ls%ls-%ls.%ls"), *Folder, PATH_SEPARATOR, *TakeName, Pass, MMCap::Extension(Format));
+			MMVid::QueueYuv(*File, PW, PH, Pixels);
+			Queued++;
+			return 1;
+		}
 		FAccum* Acc = FindAccum(Pass, 0);
 		if (Acc && Acc->N > 0)
 		{
@@ -912,7 +1060,7 @@ namespace MMCapDev
 	}
 }
 
-UBOOL UOpenGLRenderDevice::MMCaptureShot(const TCHAR* Pass, INT FrameNo, FString& Error, UBOOL bDepth, FLOAT Weight, UBOOL bMatte, UBOOL bNoSave, UBOOL bWire)
+UBOOL MM_DEVICE::MMCaptureShot(const TCHAR* Pass, INT FrameNo, FString& Error, UBOOL bDepth, FLOAT Weight, UBOOL bMatte, UBOOL bNoSave, UBOOL bWire)
 {
 	using namespace MMCapDev;
 	if (MMLive::On)
@@ -963,13 +1111,15 @@ UBOOL UOpenGLRenderDevice::MMCaptureShot(const TCHAR* Pass, INT FrameNo, FString
 	// with motion blur on the graphics card: this picture added there too,
 	// and the average read back (MM_GpuBlur.cpp) - nothing else is
 	uint8_t* Pixels = nullptr;
+	UBOOL bYuv = 0;
 	INT PW = W[i], PH = H[i];
 	if (GMMFillRatio > 0.0f && MMGpuBlurOn())
 		MMFillPrepare(Pass, GMMFillRatio, W[i], H[i]);
 	if (!bNoSave && MMGpuBlurCount(Pass) > 0)
 	{
 		MMCapDev::CheckAdd(Pass, Weight);
-		if (!MMCapDev::GpuAdd(Pass, -1, Weight) || !(Pixels = MMCapDev::GpuResolve(Pass, PW, PH)))
+		bYuv = MMCapDev::TakeYuv;
+		if (!MMCapDev::GpuAdd(Pass, -1, Weight) || !(Pixels = MMCapDev::GpuResolve(Pass, PW, PH, bYuv)))
 		{
 			Error = TEXT("the graphics card could not finish the motion blur");
 			return 0;
@@ -978,7 +1128,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureShot(const TCHAR* Pass, INT FrameNo, FString
 	}
 	else
 	{
-		Pixels = MMCapDev::ReadLastFrame(Error);
+		Pixels = MMCapDev::ReadLastFrame(Error, &bYuv);
 		if (!Pixels)
 			return 0;
 	}
@@ -988,7 +1138,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureShot(const TCHAR* Pass, INT FrameNo, FString
 	// then the matte drawn behind the scenes with this frame (MOVIEMATTEBG)
 	if (bNoSave)
 		MMCap::FreeFrame(Pixels);
-	else if (!MMCapDev::PictureOut(Pass, FrameNo, Pixels, PW, PH, Weight, Error))
+	else if (!MMCapDev::PictureOut(Pass, FrameNo, Pixels, PW, PH, Weight, Error, 0, bYuv))
 		return 0;
 	// the pictures made behind the scenes with this frame (MM_Background.cpp)
 	const UBOOL bLayer[MM_BG_LAYERS] = { bMatte, bWire };
@@ -1015,7 +1165,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureShot(const TCHAR* Pass, INT FrameNo, FString
 	return 1;
 }
 
-UBOOL UOpenGLRenderDevice::MMDepthWeapon()
+UBOOL MM_DEVICE::MMDepthWeapon()
 {
 	return MMCapDev::DSet.Weapon != 0;
 }
@@ -1043,21 +1193,29 @@ static FString PassFile(const TCHAR* Pass, INT FrameNo, const TCHAR* Ext)
 }
 
 // The depth map settings as they are now, with the view's angle.
-MMCap::FDepthParams UOpenGLRenderDevice::MMDepthParams()
+MMCap::FDepthParams MM_DEVICE::MMDepthParams()
 {
 	using namespace MMCapDev;
 	MMCap::FDepthParams P = DSet;
 	if (!DSetFar)
 		P.Far = Max(CaptureDepthRange, 1.0f);
+#ifdef MMD3D11
+	// (MMD3D11Depth.cpp gives the depth as OpenGL's with these planes)
+	P.NearZ = 1.0f;
+	P.FarZ = 32768.0f;
+#else
 	P.NearZ = zNear;
 	P.FarZ = zFar;
+#endif
 	return P;
 }
+
+#ifndef MMD3D11
 
 // The depth of the frame as drawn so far, read at once into Out (SizeX x
 // SizeY floats, rows bottom-up): for the depth view, not for takes (it waits
 // for the graphics card).
-UBOOL UOpenGLRenderDevice::MMDepthReadNow(float* Out, INT SizeX, INT SizeY)
+UBOOL MM_DEVICE::MMDepthReadNow(float* Out, INT SizeX, INT SizeY)
 {
 	FlushDrawBuffers();
 	GLint PrevRead = 0, PrevDraw = 0, PrevPack = 0, Scissor = 0;
@@ -1076,70 +1234,83 @@ UBOOL UOpenGLRenderDevice::MMDepthReadNow(float* Out, INT SizeX, INT SizeY)
 	return FOpenGLBase::glGetError() == GL_NO_ERROR;
 }
 
+#endif
+
 // The depth map of the last frame drawn, saved as CaptureK-Depth-<n>.png (or .exr).
-void UOpenGLRenderDevice::MMCaptureDepthSave(INT FrameNo)
+void MM_DEVICE::MMCaptureDepthSave(INT FrameNo)
 {
 	using namespace MMCapDev;
-	if (DepthOn && DLast >= 0 && DValid[DLast])
+	if (!(DepthOn && DLast >= 0 && DValid[DLast]))
+		return;
+	const INT d = DLast;
+#ifndef MMD3D11
+	if (DFence[d])
 	{
-		const INT d = DLast;
-		if (DFence[d])
+		FOpenGLBase::glClientWaitSync(DFence[d], GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)2000000000);
+		FOpenGLBase::glDeleteSync(DFence[d]);
+		DFence[d] = nullptr;
+	}
+#endif
+	const size_t DBytes = (size_t)DW[d] * DH[d] * 4;
+	uint8_t* Z = MMCap::NewFrame(DBytes);
+	if (!Z)
+		return;
+#ifdef MMD3D11
+	if (!MMRead::TakeDepth(d, (float*)Z, DW[d], DH[d]))
+	{
+		MMCap::FreeFrame(Z);
+		return;
+	}
+#else
+	GLint PrevPack2 = 0;
+	FOpenGLBase::glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &PrevPack2);
+	FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, DPbo[d]);
+	void* ZData = FOpenGLBase::glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)DBytes, GL_MAP_READ_BIT);
+	if (ZData)
+	{
+		memcpy(Z, ZData, DBytes);
+		FOpenGLBase::glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+	}
+	FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)PrevPack2);
+	if (!ZData)
+	{
+		MMCap::FreeFrame(Z);
+		return;
+	}
+#endif
+	const MMCap::FDepthParams P = MMDepthParams();
+	if (P.Exr == 2)
+	{
+		// as the take's own frames: 8-bit grey in its format (images or a video of its own)
+		uint8_t* Grey = MMCap::NewFrame(DBytes);
+		if (Grey)
 		{
-			FOpenGLBase::glClientWaitSync(DFence[d], GL_SYNC_FLUSH_COMMANDS_BIT, (GLuint64)2000000000);
-			FOpenGLBase::glDeleteSync(DFence[d]);
-			DFence[d] = nullptr;
-		}
-		const size_t DBytes = (size_t)DW[d] * DH[d] * 4;
-		uint8_t* Z = MMCap::NewFrame(DBytes);
-		if (Z)
-		{
-			GLint PrevPack2 = 0;
-			FOpenGLBase::glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &PrevPack2);
-			FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, DPbo[d]);
-			void* ZData = FOpenGLBase::glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)DBytes, GL_MAP_READ_BIT);
-			if (ZData)
+			MMCap::DepthToRGBA((const float*)Z, Grey, DW[d], DH[d], P, AccumThreads);
+			if (MMCap::IsVideo(Format))
 			{
-				memcpy(Z, ZData, DBytes);
-				FOpenGLBase::glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-				const MMCap::FDepthParams P = MMDepthParams();
-				if (P.Exr == 2)
-				{
-					// as the take's own frames: 8-bit grey in its format (images or a video of its own)
-					uint8_t* Grey = MMCap::NewFrame(DBytes);
-					if (Grey)
-					{
-						MMCap::DepthToRGBA((const float*)Z, Grey, DW[d], DH[d], P, AccumThreads);
-						if (MMCap::IsVideo(Format))
-						{
-							FString VFile = FString::Printf(TEXT("%ls%ls%ls-Depth.%ls"), *Folder, PATH_SEPARATOR, *TakeName, MMCap::Extension(Format));
-							MMVid::Queue(*VFile, DW[d], DH[d], Grey);
-						}
-						else
-						{
-							FString IFile = PassFile(TEXT("Depth"), FrameNo, MMCap::Extension(Format));
-							MMCap::Queue(*IFile, DW[d], DH[d], Grey, Format, TakeQuality);
-						}
-						DepthQueued++;
-					}
-					MMCap::FreeFrame(Z);
-				}
-				else
-				{
-					FString DFile = PassFile(TEXT("Depth"), FrameNo, P.Exr ? TEXT("exr") : TEXT("png"));
-					MMCap::QueueDepth(*DFile, DW[d], DH[d], Z, P);
-					DepthQueued++;
-				}
+				FString VFile = FString::Printf(TEXT("%ls%ls%ls-Depth.%ls"), *Folder, PATH_SEPARATOR, *TakeName, MMCap::Extension(Format));
+				MMVid::Queue(*VFile, DW[d], DH[d], Grey);
 			}
 			else
-				MMCap::FreeFrame(Z);
-			FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)PrevPack2);
+			{
+				FString IFile = PassFile(TEXT("Depth"), FrameNo, MMCap::Extension(Format));
+				MMCap::Queue(*IFile, DW[d], DH[d], Grey, Format, TakeQuality);
+			}
+			DepthQueued++;
 		}
+		MMCap::FreeFrame(Z);
+	}
+	else
+	{
+		FString DFile = PassFile(TEXT("Depth"), FrameNo, P.Exr ? TEXT("exr") : TEXT("png"));
+		MMCap::QueueDepth(*DFile, DW[d], DH[d], Z, P);
+		DepthQueued++;
 	}
 }
 
 // MOVIEACCUM <pass>: the frame just drawn added to the pass's motion blur
 // (the next MOVIESHOT of that pass gives the average of all of them).
-UBOOL UOpenGLRenderDevice::MMCaptureAccum(const TCHAR* Pass, FString& Error, FLOAT Weight, UBOOL bMatte, UBOOL bNoSave, UBOOL bWire)
+UBOOL MM_DEVICE::MMCaptureAccum(const TCHAR* Pass, FString& Error, FLOAT Weight, UBOOL bMatte, UBOOL bNoSave, UBOOL bWire)
 {
 	using namespace MMCapDev;
 	if (MMLive::On)
@@ -1158,7 +1329,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureAccum(const TCHAR* Pass, FString& Error, FLO
 		Error = TEXT("no frame drawn yet since the capture began");
 		return 0;
 	}
-	// On the graphics card (MM_GpuBlur.cpp): nothing read back at all.
+	// On the graphics card (MM_GpuBlur.cpp, MMD3D11Blur.cpp): nothing read back at all.
 	if (MMGpuBlurOn())
 	{
 		if (GMMFillRatio > 0.0f)
@@ -1350,12 +1521,41 @@ static FString NextTake(const FString& Path, FString& Base, const FString& Patte
 
 // Options a take can bring with it, overriding the settings for that take:
 // FORMAT=PNG|QOI|JPG|TGA|BMP|MagicYUV|UTVideo|FFV1|ProRes|DNxHR|H264_NVENC|HEVC_NVENC|AV1_NVENC|
-//        MPEG4|H264_MF|HEVC_MF|H264_AMF|HEVC_AMF|AV1_AMF
+//        MPEG4|H264_MF|HEVC_MF|H264_AMF|HEVC_AMF|AV1_AMF|H264_VAAPI|HEVC_VAAPI|AV1_VAAPI
+//        (the AMF and VA-API ones are the same AMD/Intel formats: see ForThisMachine)
 // QUALITY=1-100  PATH=<folder> (quoted if it has spaces)  FPS=<frames per second, video>
-// THREADS=AUTO|HALF|QUARTER|ONE|<n>  (how many of the processor's threads encode)
-// COMPRESS=0|1  smaller files from the lossy video formats (MMVid::SetCompact)
+// THREADS=AUTO|ALL|HALF|QUARTER|ONE|<n>  (how many of the processor's threads encode;
+//        ALL: every one, at full power - see MMCap::SetFullPower)
 // PATTERN="<text>" (or NAME=) the take's name, with codes (see TakeExpand):
 // PATTERN="L_Y-M-D__H-O-S". Without one: Capture1, Capture2...
+// The mod's AMD/Intel formats, as this machine makes them: AMD's own
+// encoder (AMF) on Windows, VA-API on Linux (AMD and Intel). On Windows
+// without an AMD card (Intel), H.264 and H.265 go through Windows' own
+// encoder (MF). Whether AMF opens is asked once per format.
+static INT ForThisMachine(INT Fmt)
+{
+#ifdef _WIN32
+	if (Fmt >= MMCap::FMT_H264_VAAPI && Fmt <= MMCap::FMT_AV1_VAAPI)
+		Fmt = Fmt - MMCap::FMT_H264_VAAPI + MMCap::FMT_H264_AMF;
+	if (Fmt == MMCap::FMT_H264_AMF || Fmt == MMCap::FMT_HEVC_AMF)
+	{
+		static INT AmfOk[2] = { -1, -1 };
+		const INT k = (Fmt == MMCap::FMT_H264_AMF) ? 0 : 1;
+		if (AmfOk[k] < 0)
+		{
+			wchar_t Why[512] = L"";
+			AmfOk[k] = MMVid::Check(Fmt, Why, 512) ? 1 : 0;
+		}
+		if (!AmfOk[k])
+			Fmt = k ? MMCap::FMT_HEVC_MF : MMCap::FMT_H264_MF;
+	}
+#else
+	if (Fmt >= MMCap::FMT_H264_AMF && Fmt <= MMCap::FMT_AV1_AMF)
+		Fmt = Fmt - MMCap::FMT_H264_AMF + MMCap::FMT_H264_VAAPI;
+#endif
+	return Fmt;
+}
+
 static void TakeOptions(const TCHAR* Cmd, INT& Fmt, INT& Quality, FString& Path, FString& Name)
 {
 	TCHAR Word[1024];
@@ -1370,6 +1570,7 @@ static void TakeOptions(const TCHAR* Cmd, INT& Fmt, INT& Quality, FString& Path,
 		Quality = Clamp(Q, 1, 100);
 	if (Parse(Cmd, TEXT("PATH="), Word, ARRAY_COUNT(Word)) && Word[0])
 		Path = Word;
+	Fmt = ForThisMachine(Fmt);
 
 #ifndef _WIN32
 	// the default and most saved paths are written with '\' ("..\MovieRecording")
@@ -1417,13 +1618,6 @@ static UBOOL OpenFolder(const FString& Folder)
 #endif
 }
 
-// COMPRESS=1 in a take's or live recording's options (set at its start only)
-static void TakeCompact(const TCHAR* Cmd)
-{
-	INT Small = 0;
-	MMVid::SetCompact(Parse(Cmd, TEXT("COMPRESS="), Small) && Small != 0);
-}
-
 static INT TakeThreads(const TCHAR* Cmd, INT Default)
 {
 	TCHAR Word[64];
@@ -1436,16 +1630,24 @@ static INT TakeThreads(const TCHAR* Cmd, INT Default)
 	if (appStricmp(Word, TEXT("QUARTER")) == 0) return Max(1, Cores / 4);
 	if (appStricmp(Word, TEXT("ONE")) == 0)     return 1;
 	if (appStricmp(Word, TEXT("AUTO")) == 0)    return 0;
+	if (appStricmp(Word, TEXT("ALL")) == 0)     return Cores;
 	return Max(0, appAtoi(Word));
 }
 
-UBOOL UOpenGLRenderDevice::MMCaptureBegin(FString& Reply, const TCHAR* Options)
+// THREADS=ALL: the take at full power (before its threads are started).
+static void TakePower(const TCHAR* Cmd)
+{
+	TCHAR Word[64];
+	MMCap::SetFullPower(Parse(Cmd, TEXT("THREADS="), Word, ARRAY_COUNT(Word)) && appStricmp(Word, TEXT("ALL")) == 0);
+}
+
+UBOOL MM_DEVICE::MMCaptureBegin(FString& Reply, const TCHAR* Options)
 {
 	GMMReadSkip = 0;
 	using namespace MMCapDev;
 	if (MMLive::On)
 	{
-		Reply = TEXT("MMOpenGL: a live recording runs (MOVIELIVE STOP first)");
+		Reply = FString::Printf(TEXT("%ls: a live recording runs (MOVIELIVE STOP first)"), MM_LOG);
 		return 0;
 	}
 	if (bOn)
@@ -1456,7 +1658,6 @@ UBOOL UOpenGLRenderDevice::MMCaptureBegin(FString& Reply, const TCHAR* Options)
 	TakeQuality = CaptureQuality;
 	FString Name;
 	TakeOptions(Options, Fmt, TakeQuality, Path, Name);
-	TakeCompact(Options);
 	FLOAT F = 0.f;
 	TakeFps = Parse(Options, TEXT("FPS="), F) ? Max(F, 0.f) : 0.0;
 	INT A = 0;
@@ -1482,7 +1683,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureBegin(FString& Reply, const TCHAR* Options)
 		wchar_t Why[512] = L"";
 		if (!MMVid::Check(Fmt, Why, 512))
 		{
-			Reply = FString::Printf(TEXT("MMOpenGL: cannot record %ls - %ls"), MMCap::Name(Fmt), Why);
+			Reply = FString::Printf(TEXT("%ls: cannot record %ls - %ls"), MM_LOG, MMCap::Name(Fmt), Why);
 			return 0;
 		}
 	}
@@ -1491,18 +1692,25 @@ UBOOL UOpenGLRenderDevice::MMCaptureBegin(FString& Reply, const TCHAR* Options)
 	NextTake(Path, Base, Name);
 	if (!MakeDirs(Base))
 	{
-		Reply = FString::Printf(TEXT("MMOpenGL: could not make the folder %ls"), *FullPath(Base));
+		Reply = FString::Printf(TEXT("%ls: could not make the folder %ls"), MM_LOG, *FullPath(Base));
 		return 0;
 	}
 	TakeName = NextTake(Path, Base, Name);
 	Folder = FullPath(Base + PATH_SEPARATOR + TakeName);
 	if (!MakeDir(Folder))
 	{
-		Reply = FString::Printf(TEXT("MMOpenGL: could not make the folder %ls"), *Folder);
+		Reply = FString::Printf(TEXT("%ls: could not make the folder %ls"), MM_LOG, *Folder);
 		return 0;
 	}
 
 	Format = Fmt;
+	TakePower(Options);
+#ifdef MMD3D11
+	TakeYuv = 0;
+#else
+	TakeYuv = MMCap::IsYuv420(Format) && !AlsoPng && GetContextType() == CONTEXTTYPE_GL3
+		&& MMGpuYuvOn() && !CheckOn() && !MMDevFlag(L"MMGL_CPUYUV");   // (test: the processor's conversion)
+#endif
 	if (MMCap::IsVideo(Format))
 	{
 		const DOUBLE Fps = TakeFps > 0.0 ? TakeFps : (MMTimeLockedFPS() > 0.0 ? MMTimeLockedFPS() : 60.0);
@@ -1525,23 +1733,23 @@ UBOOL UOpenGLRenderDevice::MMCaptureBegin(FString& Reply, const TCHAR* Options)
 	StartTime = Seconds();
 	MMProf::Reset();
 	bOn = 1;
-	Reply = FString::Printf(TEXT("MMOpenGL: capture %ls to %ls (%ls, %i threads)"), *TakeName, *Folder, MMCap::Name(Format),
+	Reply = FString::Printf(TEXT("%ls: capture %ls to %ls (%ls, %i threads)"), MM_LOG, *TakeName, *Folder, MMCap::Name(Format),
 		MMCap::IsVideo(Format) ? MMVid::Threads() : MMCap::Threads());
 	return 1;
 }
 
-UBOOL UOpenGLRenderDevice::MMCaptureEnd(FString& Reply)
+UBOOL MM_DEVICE::MMCaptureEnd(FString& Reply)
 {
 	using namespace MMCapDev;
 	GMMReadSkip = 0;
 	if (MMLive::On)
 	{
-		Reply = TEXT("MMOpenGL: a live recording runs (MOVIELIVE STOP first)");
+		Reply = FString::Printf(TEXT("%ls: a live recording runs (MOVIELIVE STOP first)"), MM_LOG);
 		return 0;
 	}
 	if (!bOn)
 	{
-		Reply = TEXT("MMOpenGL: no capture running");
+		Reply = FString::Printf(TEXT("%ls: no capture running"), MM_LOG);
 		return 0;
 	}
 	bOn = 0;
@@ -1549,9 +1757,11 @@ UBOOL UOpenGLRenderDevice::MMCaptureEnd(FString& Reply)
 	FreeAccums();
 	MMCap::Drain();
 	MMVid::End();   // the video files finished and closed
+	const bool bWasFull = MMCap::FullPower();
+	MMCap::SetFullPower(false);
 	MMCap::FStats S = MMCap::Stats();
 	DOUBLE Elapsed = Seconds() - StartTime;
-	Reply = FString::Printf(TEXT("MMOpenGL: capture %ls done - %i frames written, %i failed, %.1f MB, %.1f s (%.1f ms encoding per frame per thread)%ls%ls"),
+	Reply = FString::Printf(TEXT("%ls: capture %ls done - %i frames written, %i failed, %.1f MB, %.1f s (%.1f ms encoding per frame per thread)%ls%ls"), MM_LOG,
 		*TakeName, (INT)S.Written, (INT)S.Failed, (DOUBLE)S.Bytes / (1024.0 * 1024.0), Elapsed,
 		S.Written ? 1000.0 * S.EncodeSeconds / (DOUBLE)S.Written : 0.0,
 		S.Failed ? TEXT(", last failed: ") : TEXT(""), S.Failed ? S.LastError : TEXT(""));
@@ -1561,6 +1771,8 @@ UBOOL UOpenGLRenderDevice::MMCaptureEnd(FString& Reply)
 		Reply += FString::Printf(TEXT(", %i times a frame was drawn again before its pass was ready"), NotReady);
 	if (DepthOn)
 		Reply += FString::Printf(TEXT(", %i depth maps"), DepthQueued);
+	if (TakeYuv)
+		Reply += TEXT(", colours converted on the graphics card");
 	if (MMProf::Frames > 0)
 	{
 		const DOUBLE F = 1000.0 / (DOUBLE)MMProf::Frames;
@@ -1569,7 +1781,8 @@ UBOOL UOpenGLRenderDevice::MMCaptureEnd(FString& Reply)
 			MMProf::Shown, MMProf::Frames);
 	}
 	if (S.WaitSeconds >= 0.05)
-		Reply += FString::Printf(TEXT(", %.1f s of it waiting for the frames to be written (more Recording Threads or a faster format would make the take quicker)"), S.WaitSeconds);
+		Reply += FString::Printf(TEXT(", %.1f s of it waiting for the frames to be written (%ls would make the take quicker)"), S.WaitSeconds,
+			bWasFull ? TEXT("a faster format") : TEXT("Use all hardware resources or a faster format"));
 	if (MMCap::IsVideo(Format))
 	{
 		wchar_t R[2048] = L"";
@@ -1580,7 +1793,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureEnd(FString& Reply)
 	return 1;
 }
 
-void UOpenGLRenderDevice::MMCaptureExit()
+void MM_DEVICE::MMCaptureExit()
 {
 	using namespace MMCapDev;
 	if (MMLive::On)
@@ -1598,6 +1811,13 @@ void UOpenGLRenderDevice::MMCaptureExit()
 	MMCap::Stop();
 	MMVid::End();
 	FreeAccums();
+#ifdef MMD3D11
+	MMRead::Release();
+	Valid[0] = Valid[1] = 0;
+	MMBgReset();
+	MMGpuBlurReset();
+	MMFillReset();
+#else
 	if (GL && Pbo[0])
 	{
 		for (INT i = 0; i < 2; i++)
@@ -1636,6 +1856,7 @@ void UOpenGLRenderDevice::MMCaptureExit()
 	MMBgReset();
 	MMGpuBlurReset();
 	MMFillReset();
+#endif
 	Last = -1;
 }
 
@@ -1680,6 +1901,9 @@ namespace MMLive
 			case MMCap::FMT_H264_AMF:   return TEXT("H.264 on the AMD card");
 			case MMCap::FMT_HEVC_AMF:   return TEXT("H.265 on the AMD card");
 			case MMCap::FMT_AV1_AMF:    return TEXT("AV1 on the AMD card");
+			case MMCap::FMT_H264_VAAPI: return TEXT("H.264 on the graphics card (VA-API)");
+			case MMCap::FMT_HEVC_VAAPI: return TEXT("H.265 on the graphics card (VA-API)");
+			case MMCap::FMT_AV1_VAAPI:  return TEXT("AV1 on the graphics card (VA-API)");
 			case MMCap::FMT_H264_MF:    return bCpu ? TEXT("H.264 on the processor") : TEXT("H.264 on the graphics card");
 			case MMCap::FMT_HEVC_MF:    return bCpu ? TEXT("H.265 on the processor") : TEXT("H.265 on the graphics card");
 			case MMCap::FMT_MPEG4:      return TEXT("MPEG-4 on the processor");
@@ -1721,11 +1945,13 @@ namespace MMLive
 // The pictures on their way out moved along (see MMLive::Ring), the oldest
 // first and in order. bWait: until none is left (the recording stopping).
 // False: a picture could not be read (Error says why).
-UBOOL UOpenGLRenderDevice::MMLiveAdvance(UBOOL bWait, FString& Error)
+UBOOL MM_DEVICE::MMLiveAdvance(UBOOL bWait, FString& Error)
 {
 	using namespace MMLive;
+#ifndef MMD3D11
 	GLint PrevPack = 0;
 	FOpenGLBase::glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &PrevPack);
+#endif
 	UBOOL bOk = 1;
 	for (;;)
 	{
@@ -1737,6 +1963,25 @@ UBOOL UOpenGLRenderDevice::MMLiveAdvance(UBOOL bWait, FString& Error)
 			break;
 		if (State[o] == 1)
 		{
+#ifdef MMD3D11
+			// read back yet? (never waited for while the game runs)
+			const void* Data = nullptr;
+			INT Pitch = 0;
+			const INT M = MMRead::Map(1, o, bWait != 0, &Data, &Pitch);
+			if (M == 0 && !bWait)
+				break;
+			if (M < 0 || !MMCap::CopyStartRows(Data, (size_t)Pitch, (size_t)PW[o] * 4, PH[o]))
+			{
+				if (M > 0)
+					MMRead::Unmap(1, o);
+				State[o] = 0;
+				Error = TEXT("could not read the frame back from the graphics card");
+				bOk = 0;
+				break;
+			}
+			State[o] = 2;
+		}
+#else
 			// read back yet? (never waited for while the game runs)
 			const GLenum R = FOpenGLBase::glClientWaitSync(Fence[o], GL_SYNC_FLUSH_COMMANDS_BIT, bWait ? (GLuint64)2000000000 : 0);
 			if (R == GL_TIMEOUT_EXPIRED && !bWait)
@@ -1744,9 +1989,10 @@ UBOOL UOpenGLRenderDevice::MMLiveAdvance(UBOOL bWait, FString& Error)
 			FOpenGLBase::glDeleteSync(Fence[o]);
 			Fence[o] = nullptr;
 			FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, Pbo[o]);
+			const size_t Bytes = Yuv[o] ? (size_t)MMGpuYuvBytes(PW[o], PH[o]) : (size_t)PW[o] * PH[o] * 4;
 			const void* Data = (R == GL_WAIT_FAILED) ? nullptr
-				: FOpenGLBase::glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)PW[o] * PH[o] * 4, GL_MAP_READ_BIT);
-			if (!Data || !MMCap::CopyStart(Data, (size_t)PW[o] * PH[o] * 4))
+				: FOpenGLBase::glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)Bytes, GL_MAP_READ_BIT);
+			if (!Data || !MMCap::CopyStart(Data, Bytes))
 			{
 				if (Data)
 					FOpenGLBase::glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
@@ -1757,12 +2003,17 @@ UBOOL UOpenGLRenderDevice::MMLiveAdvance(UBOOL bWait, FString& Error)
 			}
 			State[o] = 2;
 		}
+#endif
 		// copied out yet?
 		uint8_t* Pixels = nullptr;
 		if (MMCap::CopyTake(&Pixels, bWait != 0) == 0)
 			break;
+#ifdef MMD3D11
+		MMRead::Unmap(1, o);
+#else
 		FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, Pbo[o]);
 		FOpenGLBase::glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+#endif
 		State[o] = 0;
 		const INT N = Count[o] + Carry;
 		if (!Pixels)
@@ -1775,7 +2026,7 @@ UBOOL UOpenGLRenderDevice::MMLiveAdvance(UBOOL bWait, FString& Error)
 		// behind, dropped, and its frames go to the next picture (the file
 		// keeps its time)
 		const FString File = FString::Printf(TEXT("%ls%ls%ls.%ls"), *MMCapDev::Folder, PATH_SEPARATOR, *MMCapDev::TakeName, MMCap::Extension(MMCapDev::Format));
-		if (MMVid::Queue(*File, PW[o], PH[o], Pixels, false, N, !bWait))
+		if (Yuv[o] ? MMVid::QueueYuv(*File, PW[o], PH[o], Pixels, N, !bWait) : MMVid::Queue(*File, PW[o], PH[o], Pixels, false, N, !bWait))
 		{
 			Carry = 0;
 			MMCapDev::Queued++;
@@ -1786,12 +2037,14 @@ UBOOL UOpenGLRenderDevice::MMLiveAdvance(UBOOL bWait, FString& Error)
 			Dropped++;
 		}
 	}
+#ifndef MMD3D11
 	FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)PrevPack);
+#endif
 	return bOk;
 }
 
 // From MMCaptureFrame while a live recording runs.
-void UOpenGLRenderDevice::MMLiveFrame(INT SizeX, INT SizeY)
+void MM_DEVICE::MMLiveFrame(INT SizeX, INT SizeY)
 {
 	using namespace MMCapDev;
 	FString Error;
@@ -1853,7 +2106,12 @@ void UOpenGLRenderDevice::MMLiveFrame(INT SizeX, INT SizeY)
 		return;
 	}
 
-	const INT Bytes = SizeX * SizeY * 4;
+#ifdef MMD3D11
+	if (!MMRead::Copy(1, i, SizeX, SizeY))
+		return;
+#else
+	// (NV12, made on the card, for a 4:2:0 format: see TakeYuv)
+	const INT Bytes = TakeYuv ? MMGpuYuvBytes(SizeX, SizeY) : SizeX * SizeY * 4;
 	if (!MMLive::Pbo[0])
 		FOpenGLBase::glGenBuffers(MMLive::Ring, MMLive::Pbo);
 	GLint PrevRead = 0, PrevPack = 0;
@@ -1865,34 +2123,41 @@ void UOpenGLRenderDevice::MMLiveFrame(INT SizeX, INT SizeY)
 		FOpenGLBase::glBufferData(GL_PIXEL_PACK_BUFFER, Bytes, nullptr, GL_STREAM_READ);
 		MMLive::Size[i] = Bytes;
 	}
-	FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, GMMPresentFBO);
-	FOpenGLBase::glReadPixels(0, 0, SizeX, SizeY, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	if (TakeYuv)
+		MMGpuYuvReadFbo(GMMPresentFBO, SizeX, SizeY, nullptr);
+	else
+	{
+		FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, GMMPresentFBO);
+		FOpenGLBase::glReadPixels(0, 0, SizeX, SizeY, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	}
 	MMLive::Fence[i] = FOpenGLBase::glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 	FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)PrevPack);
 	FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, (GLuint)PrevRead);
+#endif
 	MMLive::State[i] = 1;
+	MMLive::Yuv[i] = TakeYuv;
 	MMLive::Count[i] = (INT)Min<SQWORD>(N, 1000000);
 	MMLive::PW[i] = SizeX;
 	MMLive::PH[i] = SizeY;
 	MMLive::Seq[i] = MMLive::NextSeq++;
 }
 
-UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
+UBOOL MM_DEVICE::MMLiveStart(const TCHAR* Options, FString& Reply)
 {
 	using namespace MMCapDev;
 	if (MMLive::On)
 	{
-		Reply = TEXT("MMOpenGL: a live recording runs already");
+		Reply = FString::Printf(TEXT("%ls: a live recording runs already"), MM_LOG);
 		return 0;
 	}
 	if (bOn)
 	{
-		Reply = TEXT("MMOpenGL: a take is being recorded");
+		Reply = FString::Printf(TEXT("%ls: a take is being recorded"), MM_LOG);
 		return 0;
 	}
 	auto Refuse = [&](const FString& Why)
 	{
-		Reply = FString::Printf(TEXT("MMOpenGL: cannot record - %ls"), *Why);
+		Reply = FString::Printf(TEXT("%ls: cannot record - %ls"), MM_LOG, *Why);
 		MMNoteExec(*FString::Printf(TEXT("MOVIENOTE STOP FOR=8 | Recording not started | %ls"), *Why), *GNull);
 		return 0;
 	};
@@ -1902,7 +2167,6 @@ UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
 			return Refuse(FString::Printf(TEXT("no video libraries: %ls"), Why));
 	}
 	MMVid::SetLive(true);
-	TakeCompact(Options);
 
 	// the format: asked for, or the first this machine makes
 	INT Fmt = -1;
@@ -1917,6 +2181,7 @@ UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
 			MMVid::SetLive(false);
 			return Refuse(TEXT("a live recording is a video file (FORMAT= a video format, or AUTO)"));
 		}
+		Fmt = ForThisMachine(Fmt);
 		wchar_t Why[512] = L"";
 		if (!MMVid::Check(Fmt, Why, 512))
 		{
@@ -1926,7 +2191,7 @@ UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
 	}
 	else
 	{
-		static const INT Order[] = { MMCap::FMT_H264_NVENC, MMCap::FMT_H264_AMF, MMCap::FMT_H264_MF, MMCap::FMT_MPEG4 };
+		static const INT Order[] = { MMCap::FMT_H264_NVENC, MMCap::FMT_H264_AMF, MMCap::FMT_H264_VAAPI, MMCap::FMT_H264_MF, MMCap::FMT_MPEG4 };
 		wchar_t Why[512] = L"";
 		for (INT k = 0; k < ARRAY_COUNT(Order) && Fmt < 0; k++)
 			if (MMVid::Check(Order[k], Why, 512))
@@ -1966,13 +2231,20 @@ UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
 	AlsoPng = 0;
 	DepthOn = 0;
 	FreeAccums();
+#ifdef MMD3D11
+	TakeYuv = 0;
+#else
+	TakeYuv = MMCap::IsYuv420(Format) && GetContextType() == CONTEXTTYPE_GL3 && MMGpuYuvOn() && !MMDevFlag(L"MMGL_CPUYUV");
+#endif
 	// The game comes first: the conversion and a processor encoder get a
 	// quarter of the processor's threads at most (2 at least), below the
-	// game's priority, and only 6 pictures may wait for the writer - past
-	// that a picture is left out and the one before stays on screen longer
-	// in the file. Nothing in the game's frame ever waits for the recording.
+	// game's priority (all of them at full power, THREADS=ALL), and only 6
+	// pictures may wait for the writer - past that a picture is left out and
+	// the one before stays on screen longer in the file. Nothing in the
+	// game's frame ever waits for the recording.
 	{
-		const INT Cap = Max(2, MMCap::Cores() / 4);
+		TakePower(Options);
+		const INT Cap = MMCap::FullPower() ? MMCap::Cores() : Max(2, MMCap::Cores() / 4);
 		const INT T = TakeThreads(Options, CaptureThreads);
 		MMVid::Begin(Format, TakeQuality, MMLive::Fps, (T > 0) ? Min(T, Cap) : Cap, 6);
 	}
@@ -1987,6 +2259,7 @@ UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
 		{
 			MMVid::End();
 			MMVid::SetLive(false);
+			MMCap::SetFullPower(false);
 			MMLive::RemoveEmpty(Folder);
 			return Refuse(FString::Printf(TEXT("no sound: %ls"), SoundWhy));
 		}
@@ -2016,7 +2289,7 @@ UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
 	if (SoundHow[0])
 		Note += FString::Printf(TEXT(" | Sound: %ls"), SoundHow);
 	MMNoteExec(*Note, *GNull);
-	Reply = FString::Printf(TEXT("MMOpenGL: live recording %ls to %ls (%ls%ls%ls)"), *TakeName, *Folder, *MMLive::Says,
+	Reply = FString::Printf(TEXT("%ls: live recording %ls to %ls (%ls%ls%ls)"), MM_LOG, *TakeName, *Folder, *MMLive::Says,
 		SoundHow[0] ? TEXT("; sound: ") : TEXT(""), SoundHow);
 
 	// UNPAUSE=1: a paused single-player game plays as the recording starts
@@ -2033,12 +2306,12 @@ UBOOL UOpenGLRenderDevice::MMLiveStart(const TCHAR* Options, FString& Reply)
 
 // Why: said in the note (null: stopped as asked). bNote 0: no note (the
 // renderer shutting down).
-void UOpenGLRenderDevice::MMLiveStop(const TCHAR* Why, FString& Reply, UBOOL bNote)
+void MM_DEVICE::MMLiveStop(const TCHAR* Why, FString& Reply, UBOOL bNote)
 {
 	using namespace MMCapDev;
 	if (!MMLive::On)
 	{
-		Reply = TEXT("MMOpenGL: no live recording");
+		Reply = FString::Printf(TEXT("%ls: no live recording"), MM_LOG);
 		return;
 	}
 	// the pictures still on their way, for their frames
@@ -2047,14 +2320,20 @@ void UOpenGLRenderDevice::MMLiveStop(const TCHAR* Why, FString& Reply, UBOOL bNo
 		MMLiveAdvance(1, E);
 		for (INT k = 0; k < MMLive::Ring; k++)
 		{
+#ifndef MMD3D11
 			if (MMLive::Fence[k])
 				FOpenGLBase::glDeleteSync(MMLive::Fence[k]);
 			MMLive::Fence[k] = nullptr;
+#endif
 			MMLive::State[k] = MMLive::Count[k] = MMLive::Size[k] = 0;
 		}
+#ifdef MMD3D11
+		MMRead::Release(1);
+#else
 		if (MMLive::Pbo[0])
 			FOpenGLBase::glDeleteBuffers(MMLive::Ring, MMLive::Pbo);
 		appMemzero(MMLive::Pbo, sizeof(MMLive::Pbo));
+#endif
 		MMCap::CopyStop();
 	}
 	MMLiveAudioEnd();
@@ -2062,9 +2341,10 @@ void UOpenGLRenderDevice::MMLiveStop(const TCHAR* Why, FString& Reply, UBOOL bNo
 	bOn = 0;
 	MMVid::End();
 	MMVid::SetLive(false);
+	MMCap::SetFullPower(false);
 	MMCap::FStats S = MMCap::Stats();
 	const DOUBLE Secs = (DOUBLE)MMLive::Scheduled / MMLive::Fps;
-	Reply = FString::Printf(TEXT("MMOpenGL: live recording %ls done - %.1f s at %g fps, %i pictures, %.1f MB"),
+	Reply = FString::Printf(TEXT("%ls: live recording %ls done - %.1f s at %g fps, %i pictures, %.1f MB"), MM_LOG,
 		*TakeName, Secs, (DOUBLE)MMLive::Fps, Queued, (DOUBLE)S.Bytes / (1024.0 * 1024.0));
 	if (MMLive::Dropped)
 		Reply += FString::Printf(TEXT(", %i pictures left out (the encoder was behind)"), MMLive::Dropped);
@@ -2091,7 +2371,7 @@ void UOpenGLRenderDevice::MMLiveStop(const TCHAR* Why, FString& Reply, UBOOL bNo
 	debugf(TEXT("%ls"), *Reply);
 }
 
-UBOOL UOpenGLRenderDevice::MMLiveExec(const TCHAR* Cmd, FOutputDevice& Ar)
+UBOOL MM_DEVICE::MMLiveExec(const TCHAR* Cmd, FOutputDevice& Ar)
 {
 	// MOVIEREC: the record key. While a demo plays, the demo's own recording
 	// (DemoRecordCommand, set by UTMovieMaker); otherwise a live recording
@@ -2123,14 +2403,14 @@ UBOOL UOpenGLRenderDevice::MMLiveExec(const TCHAR* Cmd, FOutputDevice& Ar)
 	{
 		LiveOptions = Cmd;
 		SaveConfig();
-		Ar.Log(TEXT("MMOpenGL: live options set"));
+		Ar.Logf(TEXT("%ls: live options set"), MM_LOG);
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("DEMOCMD")))
 	{
 		DemoRecordCommand = Cmd;
 		SaveConfig();
-		Ar.Log(TEXT("MMOpenGL: demo record command set"));
+		Ar.Logf(TEXT("%ls: demo record command set"), MM_LOG);
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("START")))
@@ -2145,15 +2425,15 @@ UBOOL UOpenGLRenderDevice::MMLiveExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			MMLiveStart(*Cmd ? Cmd : *LiveOptions, Reply);
 	}
 	else if (MMLive::On)
-		Reply = FString::Printf(TEXT("MMOpenGL: live recording %ls to %ls (%ls), %.1f s"), *MMCapDev::TakeName, *MMCapDev::Folder,
+		Reply = FString::Printf(TEXT("%ls: live recording %ls to %ls (%ls), %.1f s"), MM_LOG, *MMCapDev::TakeName, *MMCapDev::Folder,
 			*MMLive::Says, (DOUBLE)MMLive::Scheduled / MMLive::Fps);
 	else
-		Reply = TEXT("MMOpenGL: live recording off");
+		Reply = FString::Printf(TEXT("%ls: live recording off"), MM_LOG);
 	Ar.Log(*Reply);
 	return 1;
 }
 
-UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
+UBOOL MM_DEVICE::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 {
 	GTakeViewport = Viewport;
 	using namespace MMCapDev;
@@ -2161,9 +2441,11 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		return 1;
 	if (MMMatteExec(Cmd, Ar))
 		return 1;
+#ifndef MMD3D11
 	if (MMXRayExec(Cmd, Ar))
 		return 1;
-	if (MMFillExec(Cmd, Ar, GetContextType() == CONTEXTTYPE_GL3))
+#endif
+	if (MMFillExec(Cmd, Ar, MM_LAYERS_OK))
 		return 1;
 	if (ParseCommand(&Cmd, TEXT("MOVIESHOT")))
 	{
@@ -2185,7 +2467,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		FString Error;
 		if (bOn && (!MMTagReady(Cmd, 0, Error) || (bDepth && DepthOn && !MMTagReady(Cmd, 1, Error))))
 		{
-			Ar.Logf(TEXT("MMOpenGL: %ls"), *Error);
+			Ar.Logf(TEXT("%ls: %ls"), MM_LOG, *Error);
 			return 1;
 		}
 		// "MATTE": the matte drawn behind the scenes saved too (as pass Matte);
@@ -2204,11 +2486,11 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		FLOAT MotionGap = 0.0f;
 		GMMFillRatio = 0.0f;
 		if (bShot && bFilled && MMGpuFillMotion(Pass, &MotionGap) >= 0.0f)
-			Ar.Logf(TEXT("MMOpenGL: shot MOTION=%.2f GAP=%.5f"), MMGpuFillMotion(Pass, &MotionGap), MotionGap);
+			Ar.Logf(TEXT("%ls: shot MOTION=%.2f GAP=%.5f"), MM_LOG, MMGpuFillMotion(Pass, &MotionGap), MotionGap);
 		else if (bShot)
-			Ar.Log(TEXT("MMOpenGL: shot"));
+			Ar.Logf(TEXT("%ls: shot"), MM_LOG);
 		else
-			Ar.Logf(TEXT("MMOpenGL: no shot - %ls"), *Error);
+			Ar.Logf(TEXT("%ls: no shot - %ls"), MM_LOG, *Error);
 		return 1;
 	}
 	// MOVIEBLOOM 1|0|-1: bloom left out (0) or not for the frames from now (a take's pass), -1 as the settings say - never on while BloomOn is off.
@@ -2220,7 +2502,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Cmd++;
 		if (*Cmd)
 			GMMBloomPass = Clamp(appAtoi(Cmd), -1, 1);
-		Ar.Logf(TEXT("MMOpenGL: bloom %ls"), GMMBloomPass < 0 ? TEXT("as set") : (GMMBloomPass ? TEXT("on") : TEXT("off")));
+		Ar.Logf(TEXT("%ls: bloom %ls"), MM_LOG, GMMBloomPass < 0 ? TEXT("as set") : (GMMBloomPass ? TEXT("on") : TEXT("off")));
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("MOVIEVIEW")))
@@ -2229,7 +2511,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Cmd++;
 		if (*Cmd)
 			GMMView = Clamp(appAtoi(Cmd), 0, 2);
-		Ar.Logf(TEXT("MMOpenGL: view %ls"), GMMView == 1 ? TEXT("the glow alone") : (GMMView == 2 ? TEXT("split") : TEXT("final")));
+		Ar.Logf(TEXT("%ls: view %ls"), MM_LOG, GMMView == 1 ? TEXT("the glow alone") : (GMMView == 2 ? TEXT("split") : TEXT("final")));
 		return 1;
 	}
 	// MOVIEHUD 1|0: 0 leaves out everything drawn after the world (the HUD,
@@ -2240,7 +2522,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Cmd++;
 		if (*Cmd)
 			GMMHideHud = appAtoi(Cmd) == 0;
-		Ar.Logf(TEXT("MMOpenGL: HUD %ls"), GMMHideHud ? TEXT("hidden") : TEXT("shown"));
+		Ar.Logf(TEXT("%ls: HUD %ls"), MM_LOG, GMMHideHud ? TEXT("hidden") : TEXT("shown"));
 		return 1;
 	}
 	// MOVIEWIREBG 1|0: in a take, the wireframe drawn behind the scenes with
@@ -2252,14 +2534,14 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Cmd++;
 		if (*Cmd)
 		{
-			GMMBg[1].On = appAtoi(Cmd) != 0 && FOpenGLBase::glPolygonMode != nullptr && GetContextType() == CONTEXTTYPE_GL3;
+			GMMBg[1].On = appAtoi(Cmd) != 0 && MM_WIRE_OK && MM_LAYERS_OK;
 			GMMBg[1].Clear = GMMWireBack;
 			if (GMMBg[1].On)
 			{
 				MMActorHookInstall();
 			}
 		}
-		Ar.Logf(TEXT("MMOpenGL: background wireframe %ls"), GMMBg[1].On ? TEXT("on") : TEXT("off"));
+		Ar.Logf(TEXT("%ls: background wireframe %ls"), MM_LOG, GMMBg[1].On ? TEXT("on") : TEXT("off"));
 		return 1;
 	}
 	// MOVIEWIRE 1|0: the frames from the next on drawn as wireframe - the
@@ -2325,8 +2607,8 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			swscanf(At + 5, L"%d,%d,%d", &R, &G, &B);
 			GMMWireBack = FPlane(Clamp(R, 0, 255) / 255.0f, Clamp(G, 0, 255) / 255.0f, Clamp(B, 0, 255) / 255.0f, 1.0f);
 		}
-		Ar.Logf(TEXT("MMOpenGL: wireframe %ls%ls"), GMMWire ? TEXT("on") : TEXT("off"),
-			FOpenGLBase::glPolygonMode ? TEXT("") : TEXT(" (not available in this OpenGL mode)"));
+		Ar.Logf(TEXT("%ls: wireframe %ls%ls"), MM_LOG, GMMWire ? TEXT("on") : TEXT("off"),
+			MM_WIRE_OK ? TEXT("") : TEXT(" (not available in this OpenGL mode)"));
 		return 1;
 	}
 	// MOVIEBLUR OFF | MOVIEBLUR BRIGHT T=<0-1> S=<0-1> K=<1-256> MODE=<0-2>:
@@ -2369,10 +2651,10 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		else if (ParseCommand(&Cmd, TEXT("OFF")))
 			BlurBright = 0;
 		if (BlurBright)
-			Ar.Logf(TEXT("MMOpenGL: bright trails from %.2f (soft %.2f), %.1f times, %ls"), BlurThreshold, BlurSoftness, BlurStrength,
+			Ar.Logf(TEXT("%ls: bright trails from %.2f (soft %.2f), %.1f times, %ls"), MM_LOG, BlurThreshold, BlurSoftness, BlurStrength,
 				BlurMode == 2 ? TEXT("rolled back") : (BlurMode == 1 ? TEXT("keeping colour") : TEXT("clipped")));
 		else
-			Ar.Log(TEXT("MMOpenGL: bright trails off"));
+			Ar.Logf(TEXT("%ls: bright trails off"), MM_LOG);
 		return 1;
 	}
 	// MOVIEACCUM <pass> [W=<weight>]: the frame just drawn into the pass's motion blur.
@@ -2383,9 +2665,9 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		FString Error;
 		const UBOOL bDepth = appStrfind(Cmd, TEXT("DEPTH")) != nullptr;
 		if (!bOn || (MMTagReady(Cmd, 0, Error) && (!bDepth || !DepthOn || DFailed || MMTagReady(Cmd, 1, Error))))
-			Ar.Log(TEXT("MMOpenGL: ready"));
+			Ar.Logf(TEXT("%ls: ready"), MM_LOG);
 		else
-			Ar.Logf(TEXT("MMOpenGL: %ls"), *Error);
+			Ar.Logf(TEXT("%ls: %ls"), MM_LOG, *Error);
 		return 1;
 	}
 	// MOVIERES <W> <H>: the recording resolution (see GMMResW in OpenGL.cpp);
@@ -2404,17 +2686,21 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		Parse(Cmd, TEXT("HUDLOCK="), GMMHudLock);
 		Parse(Cmd, TEXT("HUDFILTER="), GMMHudFilter);
 		GMMHudFilter = Clamp(GMMHudFilter, 0, 2);
+#ifdef MMD3D11
+		if (W >= 64 && H >= 64 && W <= 16384 && H <= 16384)
+#else
 		if (W >= 64 && H >= 64 && W <= 16384 && H <= 16384 && GetContextType() == CONTEXTTYPE_GL3)
+#endif
 		{
 			GMMResW = W & ~1;
 			GMMResH = H & ~1;
-			Ar.Logf(TEXT("MMOpenGL: recording resolution %ix%i%ls"), GMMResW, GMMResH,
+			Ar.Logf(TEXT("%ls: recording resolution %ix%i%ls"), MM_LOG, GMMResW, GMMResH,
 				GMMHudLock ? (GMMHudFilter == 2 ? TEXT(", HUD lock (nearest neighbour)") : GMMHudFilter == 1 ? TEXT(", HUD lock (crisp)") : TEXT(", HUD lock (smooth)")) : TEXT(""));
 		}
 		else
 		{
 			GMMResW = GMMResH = 0;
-			Ar.Log(TEXT("MMOpenGL: recording resolution as the window"));
+			Ar.Logf(TEXT("%ls: recording resolution as the window"), MM_LOG);
 		}
 		return 1;
 	}
@@ -2442,8 +2728,8 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Cmd++;
 		if (*Cmd)
 			GMMReadSkip = appAtoi(Cmd) == 0 && bOn && !MMDevFlag(L"MMGL_READALL");
-		Ar.Logf(TEXT("MMOpenGL: frames read back %ls"), GMMReadSkip ? TEXT("only as motion blur averages") : TEXT("as they are made"));
-		debugf(TEXT("MMOpenGL: frames read back %ls"), GMMReadSkip ? TEXT("only as motion blur averages") : TEXT("as they are made"));
+		Ar.Logf(TEXT("%ls: frames read back %ls"), MM_LOG, GMMReadSkip ? TEXT("only as motion blur averages") : TEXT("as they are made"));
+		debugf(TEXT("%ls: frames read back %ls"), MM_LOG, GMMReadSkip ? TEXT("only as motion blur averages") : TEXT("as they are made"));
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("MOVIESWAP")))
@@ -2464,7 +2750,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		FString Error;
 		if (bOn && !MMTagReady(Cmd, 0, Error))
 		{
-			Ar.Logf(TEXT("MMOpenGL: %ls"), *Error);
+			Ar.Logf(TEXT("%ls: %ls"), MM_LOG, *Error);
 			return 1;
 		}
 		const UBOOL bMatte = appStrfind(Cmd, TEXT("MATTE")) != nullptr;
@@ -2484,11 +2770,11 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		// (MMGpuFillMotion): UTMovieMaker goes by it for how many
 		// pictures a frame needs
 		if (bAdded && bFilled && MMGpuFillMotion(Pass, &MotionGap) >= 0.0f)
-			Ar.Logf(TEXT("MMOpenGL: added MOTION=%.2f GAP=%.5f"), MMGpuFillMotion(Pass, &MotionGap), MotionGap);
+			Ar.Logf(TEXT("%ls: added MOTION=%.2f GAP=%.5f"), MM_LOG, MMGpuFillMotion(Pass, &MotionGap), MotionGap);
 		else if (bAdded)
-			Ar.Log(TEXT("MMOpenGL: added"));
+			Ar.Logf(TEXT("%ls: added"), MM_LOG);
 		else
-			Ar.Logf(TEXT("MMOpenGL: not added - %ls"), *Error);
+			Ar.Logf(TEXT("%ls: not added - %ls"), MM_LOG, *Error);
 		return 1;
 	}
 	// MOVIEDEPTHSET NEAR=<units> FAR=<units> CURVE=0|1|2 WHITE=NEAR|FAR
@@ -2505,7 +2791,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		if (Parse(Cmd, TEXT("FILE="), Word, ARRAY_COUNT(Word))) DSet.Exr = appStricmp(Word, TEXT("EXR")) == 0 ? 1 : (appStricmp(Word, TEXT("SAME")) == 0 ? 2 : 0);
 		if (Parse(Cmd, TEXT("WEAPON="), K)) DSet.Weapon = K != 0;
 		const MMCap::FDepthParams P = MMDepthParams();
-		Ar.Logf(TEXT("MMOpenGL: depth %.0f to %.0f units, %ls, white %ls, %ls%ls"), P.Near, P.Far,
+		Ar.Logf(TEXT("%ls: depth %.0f to %.0f units, %ls, white %ls, %ls%ls"), MM_LOG, P.Near, P.Far,
 			P.Curve == 1 ? TEXT("logarithmic") : (P.Curve == 2 ? TEXT("inverse") : TEXT("even")),
 			P.WhiteFar ? TEXT("far") : TEXT("near"),
 			P.Exr == 1 ? TEXT("EXR (32-bit float units)") : (P.Exr == 2 ? TEXT("as the take's frames (8-bit)") : TEXT("PNG (16-bit)")), P.Weapon ? TEXT(", with the weapon") : TEXT(""));
@@ -2519,7 +2805,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Cmd++;
 		if (*Cmd >= '0' && *Cmd <= '9')
 			GMMDepthView = appAtoi(Cmd) != 0;
-		Ar.Logf(TEXT("MMOpenGL: depth view %ls"), GMMDepthView ? TEXT("on") : TEXT("off"));
+		Ar.Logf(TEXT("%ls: depth view %ls"), MM_LOG, GMMDepthView ? TEXT("on") : TEXT("off"));
 		return 1;
 	}
 	// MOVIEDEPTH <n>: the depth map of the frame just drawn (a take with DEPTH=1).
@@ -2530,12 +2816,12 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		FString Error;
 		if (bOn && DepthOn && !MMTagReady(Cmd, 1, Error))
 		{
-			Ar.Logf(TEXT("MMOpenGL: %ls"), *Error);
+			Ar.Logf(TEXT("%ls: %ls"), MM_LOG, *Error);
 			return 1;
 		}
 		if (bOn)
 			MMCaptureDepthSave(appAtoi(Cmd));
-		Ar.Log(TEXT("MMOpenGL: depth"));
+		Ar.Logf(TEXT("%ls: depth"), MM_LOG);
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("MOVIECAPTURE")))
@@ -2551,7 +2837,7 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			FString Name;
 			TakeOptions(Cmd, Fmt, Q, Path, Name);
 			FString Next = NextTake(Path, Base, Name);
-			Reply = FString::Printf(TEXT("MMOpenGL: next %ls in %ls"), *Next, *FullPath(Base));
+			Reply = FString::Printf(TEXT("%ls: next %ls in %ls"), MM_LOG, *Next, *FullPath(Base));
 			Ar.Log(*Reply);   // asked for often: console only
 			return 1;
 		}
@@ -2564,18 +2850,18 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			TakeOptions(Cmd, Fmt, Q, Path, Name);
 			NextTake(Path, Base, Name);
 			if (!FolderExists(Base))
-				Reply = FString::Printf(TEXT("MMOpenGL: no folder %ls yet"), *FullPath(Base));
+				Reply = FString::Printf(TEXT("%ls: no folder %ls yet"), MM_LOG, *FullPath(Base));
 			else if (OpenFolder(Base))
-				Reply = FString::Printf(TEXT("MMOpenGL: opened %ls"), *FullPath(Base));
+				Reply = FString::Printf(TEXT("%ls: opened %ls"), MM_LOG, *FullPath(Base));
 			else
-				Reply = FString::Printf(TEXT("MMOpenGL: could not open %ls"), *FullPath(Base));
+				Reply = FString::Printf(TEXT("%ls: could not open %ls"), MM_LOG, *FullPath(Base));
 		}
 		else if (ParseCommand(&Cmd, TEXT("LIBS")))
 		{
 			// Whether the video libraries (System\MMOpenGL) are there and load.
 			wchar_t Why[512] = L"";
-			Reply = MMVid::Ready(Why, 512) ? FString(TEXT("MMOpenGL: video libraries ok"))
-				: FString::Printf(TEXT("MMOpenGL: no video libraries - %ls"), Why);
+			Reply = MMVid::Ready(Why, 512) ? FString::Printf(TEXT("%ls: video libraries ok"), MM_LOG)
+				: FString::Printf(TEXT("%ls: no video libraries - %ls"), MM_LOG, Why);
 		}
 		else if (ParseCommand(&Cmd, TEXT("CHECK")))
 		{
@@ -2586,19 +2872,19 @@ UBOOL UOpenGLRenderDevice::MMCaptureExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			TakeOptions(Cmd, Fmt, Q, Path, Name);
 			wchar_t Why[512] = L"";
 			if (!MMCap::IsVideo(Fmt) || MMVid::Check(Fmt, Why, 512))
-				Reply = FString::Printf(TEXT("MMOpenGL: ok - %ls"), MMCap::Name(Fmt));
+				Reply = FString::Printf(TEXT("%ls: ok - %ls"), MM_LOG, MMCap::Name(Fmt));
 			else
-				Reply = FString::Printf(TEXT("MMOpenGL: cannot record %ls - %ls"), MMCap::Name(Fmt), Why);
+				Reply = FString::Printf(TEXT("%ls: cannot record %ls - %ls"), MM_LOG, MMCap::Name(Fmt), Why);
 		}
 		else if (ParseCommand(&Cmd, TEXT("END")))
 			MMCaptureEnd(Reply);
 		else if (bOn)
 		{
 			MMCap::FStats S = MMCap::Stats();
-			Reply = FString::Printf(TEXT("MMOpenGL: capture %ls running, %i frames asked for, %i written, %.1f MB"), *TakeName, Queued, (INT)S.Written, (DOUBLE)S.Bytes / (1024.0 * 1024.0));
+			Reply = FString::Printf(TEXT("%ls: capture %ls running, %i frames asked for, %i written, %.1f MB"), MM_LOG, *TakeName, Queued, (INT)S.Written, (DOUBLE)S.Bytes / (1024.0 * 1024.0));
 		}
 		else
-			Reply = FString::Printf(TEXT("MMOpenGL: no capture running (CapturePath %ls, %ls)"), *FullPath(CapturePath), MMCap::Name(Clamp<INT>(CaptureFormat, 0, MMCap::FMT_MAX - 1)));
+			Reply = FString::Printf(TEXT("%ls: no capture running (CapturePath %ls, %ls)"), MM_LOG, *FullPath(CapturePath), MMCap::Name(Clamp<INT>(CaptureFormat, 0, MMCap::FMT_MAX - 1)));
 		Ar.Log(*Reply);
 		if (&Ar != GLog)
 			GLog->Log(*Reply);

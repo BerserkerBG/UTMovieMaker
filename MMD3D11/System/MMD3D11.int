@@ -1,0 +1,6 @@
+﻿[Public]
+Object=(Name=MMD3D11.MMD3D11RenderDevice,Class=Class,MetaClass=Engine.RenderDevice)
+Preferences=(Caption="MMD3D11",Parent="Rendering",Class=MMD3D11.MMD3D11RenderDevice,Immediate=True)
+
+[MMD3D11RenderDevice]
+ClassCaption="MMD3D11"

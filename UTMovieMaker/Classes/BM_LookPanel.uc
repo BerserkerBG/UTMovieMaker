@@ -1,11 +1,15 @@
 //=============================================================================
-// BM_LookPanel - the Video Settings tab: MMOpenGL's antialiasing, gamma
-// and lighting of pawns, its colour grade, bloom and sky.
+// BM_LookPanel - the Video Settings tab: the renderer's (MMOpenGL's or
+// MMD3D11's) antialiasing, gamma and lighting of pawns, its colour grade,
+// bloom and sky.
 //
 // Picture: the renderer's AntiAliasingMode (with NumAASamples for MSAA),
 // its supersampling (SSAAFactor, with any of them) and GammaMode. Pawns:
-// PawnBrightness. Screen: ScreenFlashes, Coronas. With another renderer in use the tab is locked, and says
-// so at its top with Change (see BM_Kit.AddDriverNote).
+// PawnBrightness. Screen: ScreenFlashes, Coronas. MMD3D11 has the same
+// settings by the same names, but for supersampling, Max frames queued,
+// the lightmap atlas, DXGI, Sprites don't stack and the sky: those are
+// locked with it. With another renderer in use the tab is locked, and says
+// so in a box at its top, with Change Video Renderer (see BM_Kit.LockFor).
 //
 // The grade is the renderer's (its MM_Grade.cpp): exposure, white balance,
 // contrast, saturation and vibrance worked in light terms (with HDR,
@@ -59,27 +63,36 @@ var UWindowSmallButton BSkyReload;
 var string SkyPath;             // SkyImage as the renderer has it
 var string SkyReply;            // MOVIESKY's answer, after "sky: "
 var bool bSkyBad;               // the image did not load
-var bool bOurs;                 // the renderer is MMOpenGL
+var bool bOurs;                 // the renderer is ours (MMOpenGL or MMD3D11)
 var int ReadWait;               // frames until they are read again
 var UWindowCheckbox CbBloom;    // the renderer's BloomOn
 var UWindowCheckbox CbIn[6];    // Bloom in passes: Main, Alpha Matte, X-Ray, Echoes, Wireframe, Clean Plate (BM_PassSettings.BloomIn)
 var int PassHead;               // the "Bloom in passes" heading's number in Head
 var int ViewMode;               // 0 the picture, 1 the glow alone, 2 half and half (MOVIEVIEW; the renderer's, not saved: read back in ReadPicture)
 
-const Dev = "MMOpenGL.MMOpenGLRenderDevice";
+var string Dev;                 // the renderer's class (MM_Core.Dev)
+var bool bD3D;                  // it is MMD3D11: MMOpenGL's own settings locked
+var int SkyHead;
 
 function Created()
 {
+	local string GLOnly;
+
 	Super.Created();
 
-	AddDriverNote("GameRenderDevice", Dev, "MMOpenGL renderer", "-changevideo");
+	Dev = class'MM_Core'.static.Dev(GetPlayerOwner());
+	if (Dev == "")
+		Dev = "MMOpenGL.MMOpenGLRenderDevice";
+	bD3D = class'MM_Core'.static.IsD3D11(GetPlayerOwner());
+	if (bD3D)
+		GLOnly = " (MMOpenGL only)";
 	AddHead("Picture");
 	AddPick(3, "Antialiasing", "Off|MSAA|CMAA2",
 		"Smooths jagged edges. MSAA = sharper, CMAA2 = faster but softer.");
 	AddPick(4, "MSAA samples", "2|4|8|16",
 		"With MSAA: the number of samples per pixel. Higher = smoother edges, at the cost of performance.");
 	PickW[NumPicks - 1] = 60;
-	AddPick(5, "Supersampling", "Off|2x (4 samples)|3x (9 samples)|4x (16 samples)",
+	AddPick(5, "Supersampling" $ GLOnly, "Off|2x (4 samples)|3x (9 samples)|4x (16 samples)",
 		"Renders at a higher resolution and scales down. Smoother edges and textures, at the cost of performance.");
 	AddPick(6, "Gamma mode", "OpenGL|Balanced|Competitive",
 		"Controls how the Brightness slider lights the picture. OpenGL = more contrast, Competitive = brighter shadows, Balanced = in between.");
@@ -89,19 +102,23 @@ function Created()
 		"Stops distant meshes from losing detail.");
 	AddRow(70, "Brighter Pawns", 1.0, 3.0, 1.0, 3.0,
 		"Makes players, bots and monsters brighter.");
-	CbAtlas = AddCheck("Lightmap atlas",
+	CbAtlas = AddCheck("Lightmap atlas" $ GLOnly,
 		"Packs the level's lightmaps (its baked lighting) into a few large textures, which can improve performance.");
-	AddPick(8, "Max frames queued", "0 (Driver decides)|1 (Default)|2",
+	AddPick(8, "Max frames queued" $ GLOnly, "0 (Driver decides)|1 (Default)|2",
 		"How many frames the graphics card may have waiting. 1 prevents stutter when playing with an uncapped frame rate.");
 	// MMOpenGL reads it on Windows only; shown everywhere so the settings
 	// stay the same on both systems.
-	CbDxgi = AddCheck("DXGI presentation (Win)",
+	if (bD3D)
+		CbDxgi = AddCheck("DXGI presentation" $ GLOnly,
+			"Sends the game's frames to the screen through DirectX instead of OpenGL.");
+	else
+		CbDxgi = AddCheck("DXGI presentation (Win)",
 		"Sends the game's frames to the screen through DirectX instead of OpenGL.");
 	CbDetail = AddCheck("Detail textures",
 		"Adds fine texture detail to surfaces seen up close.");
 	CbVolumetric = AddCheck("Volumetric lighting",
 		"Shows light beams and haze in the air, in levels that have them.");
-	CbNoStack = AddCheck("Sprites don't stack",
+	CbNoStack = AddCheck("Sprites don't stack" $ GLOnly,
 		"Stops overlapping smoke and explosions from adding up to white.");
 	CbFlash = AddCheck("Screen flashes",
 		"Colour flashes over the screen from hits, pickups and firing, and underwater tint.");
@@ -161,7 +178,8 @@ function Created()
 	CbIn[3] = AddCheck("Echoes", "Applies bloom to the Echoes pass. Needs Bloom on.");
 	CbIn[5] = AddCheck("Clean Plate", "Applies bloom to the Clean Plate pass. Needs Bloom on.");
 
-	AddHead("Sky (Offline and demos)");
+	SkyHead = NumHeads;
+	AddHead("Sky (Offline and demos)" $ GLOnly);
 	CbSky = AddCheck("Replace the sky",
 		"Replaces the level's sky with a panorama image (HDRI or any 2:1 picture). Demos and offline games only.");
 	AddSkyImage();
@@ -617,7 +635,8 @@ function SyncMore()
 			for (i = 1; i < 100; i++)
 				if (IsId(i) && !RowSliderBusy(i))
 					Cache[i] = float(GetPlayerOwner().ConsoleCommand("get" @ Dev @ PropOf(i)));
-			ReadSky();
+			if (!bD3D)
+				ReadSky();
 			ReadPicture();
 		}
 	}
@@ -675,7 +694,7 @@ function SyncMore()
 	// without MMOpenGL: all of it locked, and why
 	bAllOff = !bOurs;
 	if (bAllOff)
-		OffWhy = class'MM_Core'.static.WhyLocked(GetPlayerOwner(), "Video Settings", false, true);
+		LockFor("Video Settings", false, true);
 	for (i = 0; i < 3; i++)
 		BLayer[i].bDisabled = !bOurs || !bGlow;
 	for (i = 0; i < NumTriples * 3; i++)
@@ -687,6 +706,28 @@ function SyncMore()
 	for (i = 0; i < NumTriples * 3; i++)
 		TripleRGB[i].SetTextColor(Pen(bOurs && (i / 3 != 1 || bLayerOn)));
 	SkyLabel.SetTextColor(Pen(bOurs));
+	// MMOpenGL's own: not in MMD3D11
+	if (bD3D)
+	{
+		LockPick(5, true);
+		LockPick(8, true);
+		LockCheck(CbAtlas, true);
+		LockCheck(CbDxgi, true);
+		LockCheck(CbNoStack, true);
+		LockCheck(CbSky, true);
+		LockBox(SkyBox, true);
+		LockButton(BSkyReload, true);
+		for (i = 61; i <= 65; i++)
+			LockRow(i, true);
+		for (i = 6; i < 9; i++)
+		{
+			LockBox(TripleBox[i], true);
+			TripleRGB[i].SetTextColor(Grey);
+		}
+		TripleLabel[2].SetTextColor(Grey);
+		SkyLabel.SetTextColor(Grey);
+		Head[SkyHead].SetTextColor(Grey);
+	}
 }
 
 // Ink when on, grey when off.
@@ -809,7 +850,7 @@ function Act(UWindowDialogControl C, byte E)
 		PutPick(3, 0);
 		PutPick(4, 1);
 		PutPick(5, 0);
-		PutPick(6, 2);
+		PutPick(6, 1);
 		PutPick(9, 0);
 		PutPick(8, 1);
 		Put(70, 1.0);

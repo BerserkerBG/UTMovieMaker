@@ -8,7 +8,7 @@ class BM_WirePanel extends BM_Kit;
 
 var UWindowCheckbox CbEnable, CbBorders;
 var UWindowSmallButton BDefaults;
-var bool bOurs;                 // the renderer is MMOpenGL
+var bool bOurs;                 // the renderer is ours (MMOpenGL or MMD3D11)
 var int AskWait;                // frames until the renderer is asked again
 
 function Created()
@@ -122,7 +122,7 @@ function SyncMore()
 		return;
 	C = class'BM_Keeper'.static.CoreOf(Root);
 	if (!bOurs)
-		S = "Wireframe needs the MMOpenGL renderer.";
+		S = "Wireframe needs the" @ class'MM_Core'.static.RendererNames(GetPlayerOwner()) @ "renderer.";
 	else if (C == None || C.Spec == None)
 		S = "Effects work only with demos. No demo is currently playing.";
 	else if (class'BM_PassSettings'.default.bInTake)

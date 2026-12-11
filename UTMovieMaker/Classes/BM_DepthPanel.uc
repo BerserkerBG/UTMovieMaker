@@ -8,7 +8,7 @@ class BM_DepthPanel extends BM_Kit;
 
 var UWindowCheckbox CbEnable;
 var UWindowSmallButton BDefaults;
-var bool bOurs;                 // the renderer is MMOpenGL
+var bool bOurs;                 // the renderer is ours (MMOpenGL or MMD3D11)
 var int AskWait;                // frames until the renderer is asked again
 
 function Created()
@@ -105,7 +105,7 @@ function SyncMore()
 		return;
 	C = class'BM_Keeper'.static.CoreOf(Root);
 	if (!bOurs)
-		S = "Depth maps need the MMOpenGL renderer.";
+		S = "Depth maps need the" @ class'MM_Core'.static.RendererNames(GetPlayerOwner()) @ "renderer.";
 	else if (C == None || C.Spec == None)
 		S = "Mattes work only with demos. No demo is currently playing.";
 	else if (class'BM_PassSettings'.default.bInTake)

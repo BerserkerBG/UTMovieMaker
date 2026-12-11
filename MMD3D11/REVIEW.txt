@@ -1,0 +1,193 @@
+MMD3D11 - review
+================
+
+MMD3D11 is D3D11Drv, the Direct3D 11 renderer by Magnus Norddahl
+(dpJudas), from OldUnreal's UT99VulkanDrv repository at commit 28bca74
+(the last one before VR support was added), with the texture pan fix of
+commit 957603b. This file lists every change made to it.
+
+
+Changes
+-------
+
+  Name            package MMD3D11, class MMD3D11RenderDevice (was D3D11Drv,
+                  D3D11RenderDevice), so both can be installed. Its settings
+                  are in [MMD3D11.MMD3D11RenderDevice]. Log lines start
+                  with "MMD3D11:". Files renamed to match:
+                  UD3D11RenderDevice.cpp/.h -> MMD3D11RenderDevice.cpp/.h,
+                  D3D11Drv.cpp -> MMD3D11.cpp.
+  Build           clang-cl and lld-link (build/build_windows_x64.sh);
+                  <Windows.h> and <D3D11.h> included in lower case;
+                  build/guardname.s supplies one Core import clang names
+                  differently from MSVC (see the file).
+
+  Parameters      Lock, DrawTile, DrawTileList, Draw3DLine, Draw2DLine,
+                  Draw2DClippedLine and Draw2DPoint copy their FPlane and
+                  FVector parameters first (MMArg, Precomp.h): the engine
+                  passes them only 8-byte aligned, and clang would load
+                  them with 16-byte aligned instructions (a crash at the
+                  first Lock).
+
+Look, as MMOpenGL draws:
+  Textures        no longer darkened at the low end (D3D11Drv's darkClamp,
+                  3.1/255, on base and macro textures)
+  Detail textures MMOpenGL's: the detail colour x2 (neutral at 128),
+                  fading out by 380 units, DetailMax (1-3, default 1)
+                  layers each 4.223 times finer (D3D11Drv: x0.5 around 1,
+                  fading over 380-760 units, one layer)
+  Gamma modes     Competitive (was D3D9), OpenGL (was XOpenGL; the green
+                  and blue offsets swapped as in MMOpenGL's stock call)
+                  and Balanced (half the OpenGL lift, half the Competitive
+                  curve), as MMOpenGL; Balanced by default (was
+                  Competitive)
+  Present         no dithering
+  MaxAnisotropy   texture filtering, 1-16 (default 16; was a fixed 8)
+  GammaOffset     0.25 by default, as MMOpenGL (was 0)
+Already the same in both: lightmaps (x4, or x2 with OneXBlending, up to
+2), fog maps (x2), the blend of every PolyFlags kind, masked alpha test
+0.5, LODBias 0.
+
+Settings, as MMOpenGL's (MMD3D11_Settings.int has MMOpenGL's titles and
+descriptions):
+  Removed         Bloom, BloomAmount, Hdr, HdrScale, LinearBrightness,
+                  Contrast, Saturation and GrayFormula with their shader
+                  code; the frame is always 8 bits a colour. The
+                  UseLightmapAtlas setting (it stays off: broken fog maps
+                  at that commit).
+  LightMode       replaced by OneXBlending (its 1x mode) and MMOpenGL's
+                  PawnBrightness and MeshDetail (BrighterActors, x1.5 on
+                  every opaque mesh, is gone). Both come from MMOpenGL's
+                  MM_ActorHook.cpp, built into MMD3D11 with MMD3D11
+                  defined (MMShared.h declares it); DrawGouraudPolygon and
+                  DrawGouraudTriangles light the pawns' copies as MMOpenGL
+                  does, Lock sets the frame's mesh detail.
+  UseVSync        replaced by SwapInterval (0 off, 1 on).
+  AntialiasMode   replaced by MMOpenGL's AntiAliasingMode (Disabled, MSAA)
+                  and NumAASamples (2-16, lowered to what the card makes
+                  for the scene targets), so the mod sets both renderers
+                  the same way.
+
+Fog maps         drawn in a texture slot of their own (t4/s4, at the
+                 lightmap's UVs, flag 128), after the detail texture, so a
+                 fogged surface keeps its detail texture as in MMOpenGL
+                 (D3D11Drv put the fog map in the detail slot and dropped
+                 the detail texture). The scene shader's samplers and
+                 textures have explicit registers.
+
+Clocks, from MMOpenGL's MM_Time.cpp, built into MMD3D11 with MMD3D11
+defined:
+  FrameLimit      MMOpenGL's paced limiter (0 = off, the default); the
+                  frame is finished (an event query) before the wait.
+  Take clock      MOVIECLOCK, MOVIEPACE, MOVIETEXRATE, the texture clock
+                  (TexturesFollowGameSpeed) and Render.dll's clock, as in
+                  MMOpenGL; nothing of the game's own code is changed in a
+                  net game.
+  MOVIESTATS      the last frames' times; MOVIELIMIT; -MMPRESENTTEST.
+  MOVIERENDERER   the renderer's class, for the mod (MM_Time.cpp, shared).
+  MOVIEFLUSH      the cached textures dropped, as MMOpenGL's.
+  Present         as D3D11Drv: the swap chain, its buffer count and the
+                  Present call are unchanged; MMOpenGL's MaxFramesQueued
+                  is not used.
+
+Recording, from MMOpenGL's MM_Capture.cpp (with its writers MM_Encoders.cpp,
+MM_Video.cpp, MM_fpng.cpp and MM_LiveAudio.cpp), built into MMD3D11:
+  Takes           MOVIECAPTURE, MOVIESHOT, MOVIEACCUM, MOVIEBLUR, MOVIEREADY,
+                  MOVIEFRAMETAG, MOVIESWAP, MOVIEHUD, MOVIEDEPTH; the
+                  capture settings (CapturePath, CaptureFormat, ...).
+  Live recording  MOVIELIVE, MOVIEREC, with the game's sound.
+  Reading back    right before Present the back buffer (the finished
+                  picture) is copied into a staging texture, mapped on a
+                  later frame (MMD3D11Capture.cpp). Unlock presents only
+                  when MMShowThisFrame says so.
+  Depth maps      DEPTH=1, MOVIEDEPTH, MOVIEDEPTHSET, MOVIEDEPTHVIEW: the
+                  depth buffer (read through an SRV, see Depth buffer) turned
+                  into OpenGL's window depth on the card (MMD3D11Depth.cpp)
+                  and saved by MM_Capture.cpp as MMOpenGL saves it; the depth
+                  view shaded on the card with the same curves.
+  MOVIERES        the scene at the recording size (MM_Frame.cpp), shown
+                  letterboxed; in a take the present pass drawn once more at
+                  that size and read from there (MMResPresent); the HUD lock
+                  with its crisp and smoothed-text drawing in the scene
+                  shader (flags 256, 512).
+  Motion blur     added up on the graphics card (MMD3D11Blur.cpp, MMOpenGL's
+                  MM_GpuBlur.cpp): an RGBA32F sum per pass, the processor's
+                  maths through the same lookup tables; the frame kept on
+                  the card at the end of each frame (MMGpuBlurTake), the
+                  layers added from their own pictures; with MOVIEREADBACK 0
+                  only the averages are read back. Under Wine (found by
+                  ntdll's wine_get_version) one texel of the sum is read
+                  after each add: Wine ran the work of a frame that is not
+                  presented late, reading the frame as it was by then.
+  Motion fill     MOVIEFILL, FILL= on MOVIEACCUM / MOVIESHOT (MM_Fill.cpp,
+                  built into MMD3D11): the world's triangles drawn into a
+                  layer of their own (R32F code, RGBA32F triangle and
+                  barycentrics, depth) as MMOpenGL draws them
+                  (MMD3D11Fill.cpp); each pixel's motion worked out from it
+                  with OpenGL's rows and depth, its 32 x 32 blocks' strongest
+                  motion, and each picture added smeared along it
+                  (MMD3D11Blur.cpp); the HUD's copy taken from the scene.
+
+Passes in the frame, from MMOpenGL's MM_Matte.cpp, built into MMD3D11
+(MMD3D11Passes.cpp):
+  Matte           MOVIEMATTE, MOVIEMATTERULES: each draw of the world before
+                  EndFlash decided by its actor and the rules, as MMOpenGL;
+                  the colour goes into the scene shader's WireColor
+                  (constant buffer b1, set per batch, MMOpenGL's modes),
+                  worked back through the present pass's brightness and
+                  gamma so it comes out exactly.
+  Clean plate     MOVIECLEAN GUN= DECALS=: no first-person gun, no decals.
+  Tags            while a bloom layer takes its source from the stencil or
+                  X-ray asked for the world, each draw of the world writes
+                  what drew the pixel into the stencil (1 world, 2 meshes,
+                  3 sprites), a translucent one only where it is bright (a
+                  second draw, no colour, dim parts dropped), as MMOpenGL.
+                  The stencil's use is part of a batch; DrawEntry takes the
+                  pipeline's depth state with the stencil added.
+  X-ray           MOVIEXRAYZ (the level's depth wiped where the stencil says
+                  world, "xray z world"), MOVIEXRAYMASK 0-3 (mark bit 0x80),
+                  so UTMovieMaker's X-ray shows players through the level
+                  only, not through the meshes in front, as with MMOpenGL.
+  Wireframe       MOVIEWIRE (MMOpenGL's MM_Wire.cpp, built in: the map's
+                  outlines, the meshes' quads, how each draw is made -
+                  MMWireDecide). MMOpenGL's polygon offset is a rasterizer
+                  state with a depth bias (MMOffsetRaster); its wide lines
+                  (glPolygonMode, glLineWidth) are bands: what is drawn while
+                  the lines are on is held (ReserveVertices) and each line,
+                  or each triangle's edge, drawn as a band WIDTH pixels
+                  across along the minor axis, as OpenGL draws wide lines
+                  (MMBandUse).
+  Behind the     MOVIEMATTEBG (with ALPHA=1, the cutout), MOVIEWIREBG,
+  scenes          MOVIESHOT ... MATTE / WIRE (MMD3D11Layers.cpp, MMOpenGL's
+                  MM_Background.cpp): each draw of the world made again into
+                  a layer of its own (RGBA8 with its own depth, the scene's
+                  size); a batch says which target it goes to, DrawEntry
+                  binds it. At the end of the frame each layer is copied to
+                  be read back, the cutout with brightness, gamma and grade
+                  put on (MMOpenGL's MMGpuLook).
+  Depth buffer    24-bit depth and an 8-bit stencil (R24G8_TYPELESS, read as
+                  R24_UNORM_X8 and X24_G8_UINT), as MMOpenGL's (was 32-bit
+                  float, no stencil); cleared with the stencil at Lock.
+
+Look and frame, as MMOpenGL:
+  Grade           MMOpenGL's colour grade (MM_Grade.cpp, built in) in the
+                  present shader, after brightness and gamma; GradeExposure
+                  ... GradeFilterB; MOVIEGRADE.
+  Bloom           MMOpenGL's bloom (MM_Bloom.cpp) on Direct3D 11
+                  (MMD3D11Bloom.cpp): the same shaders, settings and three
+                  layers, put on the world at EndFlash before the flash and
+                  the HUD; MOVIEBLOOM, MOVIEVIEW (glow alone, split). A
+                  layer's source can be the world, the meshes or the sprites
+                  alone, from the stencil's tags (see Passes). Lock's scene
+                  state is set again after it (MMRestoreScenePass).
+  Notes           MOVIENOTE (MM_Note.cpp, built in) drawn on the back buffer
+                  after the frame is copied for a take (MMD3D11Note.cpp);
+                  NoteOn, NoteScale, NoteTop.
+  HUD             MOVIEHUD 0 leaves out what is drawn after the world;
+                  the first tile after a first-person mesh clears the depth,
+                  so a gun through the near plane stays under the HUD.
+  ScreenFlashes   the view's flashes and zone colour only with this setting
+                  (off by default, as MMOpenGL).
+  Demo lock       the film commands only while a demo plays; MOVIEDETAIL;
+                  DemoPauseMouse (MM_Time.cpp, MM_ActorHook.cpp).
+
+Everything else is D3D11Drv as it is at that commit.

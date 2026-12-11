@@ -116,5 +116,5 @@ Valenzuela.
 
 **Third-party:** FFmpeg (video files), OpenAL Soft (sound, as shipped with
 UT 469), Ogg/Vorbis (Xiph.org), KissFFT, fpng, QOI, stb_image and tinyexr
-(image saving and sky images), GLM, nv-codec-headers and the AMF headers
-(maths, NVIDIA and AMD video encoding).
+(image saving and sky images), GLM, nv-codec-headers, the AMF headers and
+libva (maths, NVIDIA, AMD and VA-API video encoding).

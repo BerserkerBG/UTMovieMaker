@@ -103,3 +103,23 @@ ffsrc() {
   FFINC=$F/inc/include
   export PKG_CONFIG_PATH=$F/inc/lib/pkgconfig
 }
+
+# libva for FFmpeg's VA-API encoders (Linux): 2.14 to build FFmpeg against,
+# 2.22 to ship (MMOpenGL/build/build_libva_linux.sh), under FFROOT like
+# FFmpeg so no machine's folder ends up in them.
+#   vabuild  -> VAOLD=$FFROOT/va214, VASHIP=$FFROOT/va (each with lib/)
+vabuild() {
+  local s=$WORK/src F=${FFROOT:-/opt/utmm} v
+  mkdir -p "$F" 2>/dev/null || { sudo mkdir -p "$F" && sudo chown "$(id -u):$(id -g)" "$F"; }
+  mkdir -p "$s"
+  checkout libdrm "$s/libdrm"
+  checkout libva214 "$s/libva214"
+  checkout libva "$s/libva"
+  for v in libdrm libva214 libva; do rm -rf "$F/$v-src"; cp -r "$s/$v" "$F/$v-src"; done
+  for v in libva214:va214 libva:va; do
+    DRMSRC=$F/libdrm-src VASRC=$F/${v%%:*}-src PREFIX=$F/${v#*:} VACFLAGS="-ffile-prefix-map=$F/=" \
+      bash "$REPO/MMOpenGL/build/build_libva_linux.sh" > "$WORK/${v#*:}.log" 2>&1 || { tail -40 "$WORK/${v#*:}.log"; return 1; }
+  done
+  VAOLD=$F/va214
+  VASHIP=$F/va
+}

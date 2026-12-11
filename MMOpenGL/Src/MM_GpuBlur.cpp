@@ -21,6 +21,14 @@
 	(2012) (FSFill), in linear light like any sub-frame.
 
 	GL3 path; otherwise the CPU path is used.
+
+	Video colours (MMGpuYuv...): a picture for a 4:2:0 video format is
+	turned into NV12 here (BT.709, limited range, as the writer's own
+	conversion makes it) before it is read back: 1.5 bytes a pixel cross
+	to the processor instead of 4, and the writer has nothing to convert.
+	Luma per pixel; chroma for each 2x2 block, [1 2 1] across (sited on
+	the left column, as H.264 and its successors assume) and the two rows
+	averaged.
 =============================================================================*/
 
 #include "OpenGLDrv.h"
@@ -655,7 +663,164 @@ namespace MMGpuBlur
 	}
 }
 
+namespace MMGpuBlur
+{
+	// K: x the picture's height, y 0 luma or 1 chroma, z its width.
+	static const ANSICHAR* FSYuv =
+		"#version 330 core\n"
+		"uniform sampler2D Src;\n"
+		"uniform vec4 K;\n"
+		"out uvec4 Out;\n"
+		"const vec3 L = vec3(0.2126, 0.7152, 0.0722);\n"
+		"vec3 At(int X, int Y) { return texelFetch(Src, ivec2(clamp(X, 0, int(K.z) - 1), Y), 0).rgb; }\n"
+		"void main()\n"
+		"{\n"
+		"    ivec2 P = ivec2(gl_FragCoord.xy);\n"
+		"    int Top = int(K.x) - 1;\n"
+		"    if (K.y < 0.5)\n"
+		"    {\n"
+		"        Out = uvec4(uint(16.0 + 219.0 * dot(At(P.x, Top - P.y), L) + 0.5), 0u, 0u, 0u);\n"
+		"        return;\n"
+		"    }\n"
+		"    int X = P.x * 2, Y = Top - P.y * 2;\n"
+		"    vec3 C = (At(X - 1, Y) + 2.0 * At(X, Y) + At(X + 1, Y)\n"
+		"            + At(X - 1, Y - 1) + 2.0 * At(X, Y - 1) + At(X + 1, Y - 1)) * 0.125;\n"
+		"    float Lu = dot(C, L);\n"
+		"    Out = uvec4(uint(clamp(128.0 + 224.0 * (C.b - Lu) / 1.8556 + 0.5, 0.0, 255.0)),\n"
+		"                uint(clamp(128.0 + 224.0 * (C.r - Lu) / 1.5748 + 0.5, 0.0, 255.0)), 0u, 0u);\n"
+		"}\n";
+
+	static GLuint ProgYuv = 0, YTex = 0, YFbo = 0, UvTex = 0, UvFbo = 0, CopyTex = 0, CopyFbo = 0;
+	static INT    YW = 0, YH = 0, CopyW = 0, CopyH = 0;
+	static GLint  YSrc = -1, YK = -1;
+	static UBOOL  YuvFailed = 0;
+
+	static void MakeIntTarget(GLuint& Tex, GLuint& Fbo, INT W, INT H, GLenum Fmt, GLenum Layout)
+	{
+		GLint PrevTex = 0, PrevFb = 0;
+		FOpenGLBase::glGetIntegerv(GL_TEXTURE_BINDING_2D, &PrevTex);
+		FOpenGLBase::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING_EXT, &PrevFb);
+		if ( Tex )
+			FOpenGLBase::glDeleteTextures(1, &Tex);
+		if ( Fbo )
+			FOpenGLBase::glDeleteFramebuffers(1, &Fbo);
+		FOpenGLBase::glGenTextures(1, &Tex);
+		FOpenGLBase::glBindTexture(GL_TEXTURE_2D, Tex);
+		FOpenGLBase::glTexImage2D(GL_TEXTURE_2D, 0, Fmt, W, H, 0, Layout, GL_UNSIGNED_BYTE, nullptr);
+		FOpenGLBase::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		FOpenGLBase::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		FOpenGLBase::glGenFramebuffers(1, &Fbo);
+		FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER_EXT, Fbo);
+		FOpenGLBase::glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, Tex, 0);
+		FOpenGLBase::glBindTexture(GL_TEXTURE_2D, (GLuint)PrevTex);
+		FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER_EXT, (GLuint)PrevFb);
+	}
+
+	static UBOOL YuvSetup()
+	{
+		if ( ProgYuv )
+			return 1;
+		if ( YuvFailed || !Setup() || !FOpenGLBase::glPixelStorei )
+			return 0;
+		ProgYuv = Link(FSYuv);
+		if ( !ProgYuv )
+		{
+			YuvFailed = 1;
+			debugf(TEXT("MMOpenGL: video colours on the graphics card not available - the processor converts them"));
+			return 0;
+		}
+		YSrc = FOpenGLBase::glGetUniformLocation(ProgYuv, "Src");
+		YK = FOpenGLBase::glGetUniformLocation(ProgYuv, "K");
+		return 1;
+	}
+
+	// SrcTex (RGBA8, W x H, rows bottom-up) as NV12 (EW x EH, even) into
+	// Out: an offset into the pack buffer bound, or memory with none bound.
+	static void YuvFrom(GLuint SrcTex, INT W, INT H, INT EW, INT EH, uint8_t* Out)
+	{
+		FState Keep;
+		if ( !YTex || YW != EW || YH != EH )
+		{
+			MakeIntTarget(YTex, YFbo, EW, EH, GL_R8UI, GL_RED_INTEGER);
+			MakeIntTarget(UvTex, UvFbo, EW / 2, EH / 2, GL_RG8UI, GL_RG_INTEGER);
+			YW = EW;
+			YH = EH;
+		}
+		GLint Align = 4;
+		FOpenGLBase::glGetIntegerv(GL_PACK_ALIGNMENT, &Align);
+		FOpenGLBase::glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		FOpenGLBase::glDisable(GL_BLEND);
+		FOpenGLBase::glUseProgram(ProgYuv);
+		FOpenGLBase::glActiveTexture(GL_TEXTURE0);
+		FOpenGLBase::glBindTexture(GL_TEXTURE_2D, SrcTex);
+		FOpenGLBase::glUniform1i(YSrc, 0);
+		for ( INT Part = 0; Part < 2; Part++ )
+		{
+			const INT PW = Part ? EW / 2 : EW, PH = Part ? EH / 2 : EH;
+			FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER_EXT, Part ? UvFbo : YFbo);
+			FOpenGLBase::glViewport(0, 0, PW, PH);
+			FOpenGLBase::glUniform4f(YK, (FLOAT)H, (FLOAT)Part, (FLOAT)W, 0.0f);
+			FOpenGLBase::glDrawArrays(GL_TRIANGLES, 0, 3);
+			FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, Part ? UvFbo : YFbo);
+			// (an offset into the pack buffer is passed as a pointer)
+			FOpenGLBase::glReadPixels(0, 0, PW, PH, Part ? GL_RG_INTEGER : GL_RED_INTEGER, GL_UNSIGNED_BYTE,
+				(void*)((uintptr_t)Out + (Part ? (size_t)EW * EH : 0)));
+		}
+		FOpenGLBase::glPixelStorei(GL_PACK_ALIGNMENT, Align);
+	}
+}
+
 using namespace MMGpuBlur;
+
+// Whether pictures can be turned into NV12 here (OpenGL 3.3, the program made).
+UBOOL MMGpuYuvOn()
+{
+	return YuvSetup();
+}
+
+// The bytes of a W x H picture as NV12 (the odd last column and row left out).
+INT MMGpuYuvBytes(INT W, INT H)
+{
+	return (W & ~1) * (H & ~1) * 3 / 2;
+}
+
+// The frame MMGpuBlurTake kept, as NV12 into the pack buffer bound (Out
+// null: at its start) or into Out.
+UBOOL MMGpuYuvReadLast(INT W, INT H, uint8_t* Out)
+{
+	if ( !YuvSetup() || !LastValid || !LastTex || LastW != W || LastH != H || W < 2 || H < 2 )
+		return 0;
+	YuvFrom(LastTex, W, H, W & ~1, H & ~1, Out);
+	return 1;
+}
+
+// The same from framebuffer SrcFbo (W x H), copied to a picture of its own first.
+UBOOL MMGpuYuvReadFbo(GLuint SrcFbo, INT W, INT H, uint8_t* Out)
+{
+	if ( !YuvSetup() || W < 2 || H < 2 )
+		return 0;
+	GLint PrevRead = 0, PrevDraw = 0, Scissor = 0;
+	FOpenGLBase::glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_EXT, &PrevRead);
+	FOpenGLBase::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING_EXT, &PrevDraw);
+	FOpenGLBase::glGetIntegerv(GL_SCISSOR_TEST, &Scissor);
+	if ( !CopyTex || CopyW != W || CopyH != H )
+	{
+		MakeTarget(CopyTex, CopyFbo, W, H, GL_RGBA8, GL_UNSIGNED_BYTE);
+		CopyW = W;
+		CopyH = H;
+	}
+	if ( Scissor )
+		FOpenGLBase::glDisable(GL_SCISSOR_TEST);
+	FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, SrcFbo);
+	FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER_EXT, CopyFbo);
+	FOpenGLBase::glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, (GLuint)PrevRead);
+	FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER_EXT, (GLuint)PrevDraw);
+	if ( Scissor )
+		FOpenGLBase::glEnable(GL_SCISSOR_TEST);
+	YuvFrom(CopyTex, W, H, W & ~1, H & ~1, Out);
+	return 1;
+}
 
 // Whether blur is added up on the graphics card (OpenGL 3.3 and the
 // programs made).
@@ -1092,7 +1257,7 @@ UBOOL MMGpuBlurAdd(const TCHAR* Pass, GLuint SrcTex, INT W, INT H, UBOOL bConst,
 // and emptied for the next frame. Mode: the trails' end (0 none, 1 keep
 // colour, 2 roll back); Gamma 2.2 (as light) or 1 (as a picture).
 uint8_t* MMGpuBlurResolve(const TCHAR* Pass, INT& OutW2, INT& OutH2, FLOAT Gamma, INT Mode,
-	const float* ToLinear, const float* Boost, const float* Y)
+	const float* ToLinear, const float* Boost, const float* Y, UBOOL bYuv)
 {
 	FSum* S = Find(Pass, 0);
 	if ( !S || !S->N || !Setup() )
@@ -1117,12 +1282,19 @@ uint8_t* MMGpuBlurResolve(const TCHAR* Pass, INT& OutW2, INT& OutH2, FLOAT Gamma
 	FOpenGLBase::glUniform1i(AvgTab, 1);
 	FOpenGLBase::glUniform4f(AvgK, 1.0f / (S->WSum > 0.0f ? S->WSum : 1.0f), (FLOAT)Mode, Gamma, S->Alpha ? 1.0f : 0.0f);
 	FOpenGLBase::glDrawArrays(GL_TRIANGLES, 0, 3);
-	uint8_t* Pixels = MMCap::NewFrame((size_t)W * H * 4);
+	// (NV12 asked for and not to be had: nothing, rather than the wrong kind)
+	uint8_t* Pixels = (bYuv && (W < 2 || H < 2 || !YuvSetup())) ? nullptr
+		: MMCap::NewFrame(bYuv ? (size_t)MMGpuYuvBytes(W, H) : (size_t)W * H * 4);
 	if ( Pixels )
 	{
-		FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, OutFbo);
 		FOpenGLBase::glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-		FOpenGLBase::glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, Pixels);
+		if ( bYuv )
+			YuvFrom(OutTex, W, H, W & ~1, H & ~1, Pixels);
+		else
+		{
+			FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, OutFbo);
+			FOpenGLBase::glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, Pixels);
+		}
 	}
 	S->N = 0;
 	S->WSum = 0.0f;

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the Windows x64 binaries on Linux:
 #   MMOpenGL.dll, MMOpenAL.dll (clang-cl, lld-link, MSVC CRT from xwin)
+#   MMD3D11.dll too with D3D11=1 (not released yet)
 #   MMOpenGL/avcodec-61.dll ... (FFmpeg, MinGW-w64 GCC)
 #
 #   ci/build_windows.sh <out dir>
@@ -65,6 +66,10 @@ say "MMOpenGL.dll"
 SDK=$SDK TOOLS=$T bash "$REPO/MMOpenGL/build/build_windows_x64.sh" "$WORK/obj-gl-win" $MAP
 say "MMOpenAL.dll"
 SDK=$SDK TOOLS=$T AUDEXT=$AUDEXT bash "$REPO/MMOpenAL/build/build_windows_x64.sh" "$WORK/obj-al-win" $MAP
+if [ "${D3D11:-0}" = 1 ]; then
+  say "MMD3D11.dll"
+  SDK=$SDK TOOLS=$T bash "$REPO/MMD3D11/build/build_windows_x64.sh" "$WORK/obj-d3d-win" $MAP
+fi
 
 say "FFmpeg (Windows)"
 ffsrc win
@@ -75,6 +80,7 @@ grep -q 'License: LGPL version 2.1 or later' "$WORK/ffmpeg-win.log"
 
 rm -rf "$OUT"; mkdir -p "$OUT/MMOpenGL"
 cp "$WORK/obj-gl-win/MMOpenGL.dll" "$WORK/obj-al-win/MMOpenAL.dll" "$OUT/"
+[ "${D3D11:-0}" = 1 ] && cp "$WORK/obj-d3d-win/MMD3D11.dll" "$OUT/"
 for l in avcodec-61 avformat-61 avutil-59 swscale-8; do cp "$FFROOT/win/bin/$l.dll" "$OUT/MMOpenGL/"; done
 bash "$REPO/ci/check_paths.sh" "$OUT"
 ls -lR "$OUT"
