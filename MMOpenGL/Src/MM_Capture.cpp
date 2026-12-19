@@ -79,6 +79,7 @@ INT    GMMResSavedX = 0, GMMResSavedY = 0;
 GLuint GMMResFBO = 0, GMMResTex = 0;
 #endif
 INT    GMMResFboW = 0, GMMResFboH = 0;
+UBOOL  GMMLiveRes = 0;   // the recording resolution is a live recording's own (RES=): kept outside a demo, cleared when it stops
 INT    GMMResSettle = 0;
 UBOOL  GMMDepthView = 0, GMMDepthViewNow = 0;
 UBOOL  GMMDepthGot = 0;
@@ -2071,6 +2072,13 @@ void MM_DEVICE::MMLiveFrame(INT SizeX, INT SizeY)
 			return;
 		}
 	}
+	// (a frame drawn while the buffers are made at a recording resolution
+	// is no picture yet)
+	if (GMMResSettle > 0)
+	{
+		GMMResSettle--;
+		return;
+	}
 	if (!MMLive::SizeW)
 	{
 		MMLive::SizeW = SizeX;
@@ -2123,11 +2131,15 @@ void MM_DEVICE::MMLiveFrame(INT SizeX, INT SizeY)
 		FOpenGLBase::glBufferData(GL_PIXEL_PACK_BUFFER, Bytes, nullptr, GL_STREAM_READ);
 		MMLive::Size[i] = Bytes;
 	}
+	// the finished picture (as MMCaptureFrame): at a recording resolution of
+	// its own, the buffer it was made in at that size
+	const UBOOL FromRes = GMMResActive && GMMResFBO && GMMResFboW == SizeX && GMMResFboH == SizeY;
+	const GLuint From = FromRes ? GMMResFBO : GMMPresentFBO;
 	if (TakeYuv)
-		MMGpuYuvReadFbo(GMMPresentFBO, SizeX, SizeY, nullptr);
+		MMGpuYuvReadFbo(From, SizeX, SizeY, nullptr);
 	else
 	{
-		FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, GMMPresentFBO);
+		FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, From);
 		FOpenGLBase::glReadPixels(0, 0, SizeX, SizeY, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 	}
 	MMLive::Fence[i] = FOpenGLBase::glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -2282,6 +2294,38 @@ UBOOL MM_DEVICE::MMLiveStart(const TCHAR* Options, FString& Reply)
 	bOn = 1;
 	MMLive::On = 1;
 
+	// RES=<W>x<H> [HUDLOCK=0|1 HUDFILTER=0|1|2]: recorded at a resolution of
+	// its own, as a demo's take can be (MOVIERES): the game renders at that
+	// size, online or off, and the window shows the picture fitted in. Put
+	// back when the recording stops.
+	{
+		TCHAR Res[64];
+		if (Parse(Options, TEXT("RES="), Res, ARRAY_COUNT(Res)))
+		{
+			const INT W = appAtoi(Res);
+			const TCHAR* X = appStrchr(Res, 'x');
+			if (!X)
+				X = appStrchr(Res, 'X');
+			const INT H = X ? appAtoi(X + 1) : 0;
+#ifdef MMD3D11
+			if (W >= 64 && H >= 64 && W <= 16384 && H <= 16384)
+#else
+			if (W >= 64 && H >= 64 && W <= 16384 && H <= 16384 && GetContextType() == CONTEXTTYPE_GL3)
+#endif
+			{
+				GMMResW = W & ~1;
+				GMMResH = H & ~1;
+				GMMHudLock = 0;
+				GMMHudFilter = 0;
+				Parse(Options, TEXT("HUDLOCK="), GMMHudLock);
+				Parse(Options, TEXT("HUDFILTER="), GMMHudFilter);
+				GMMHudFilter = Clamp(GMMHudFilter, 0, 2);
+				GMMLiveRes = 1;
+				MMLive::Says += FString::Printf(TEXT(", %ix%i"), GMMResW, GMMResH);
+			}
+		}
+	}
+
 	// "Recording" and its dot stay on screen while it runs; the rest goes
 	FString Note = FString::Printf(TEXT("MOVIENOTE REC KEEP FOR=4 | Recording | %ls"), *MMLive::Says);
 	if (MMLive::OnProcessor(Format))
@@ -2339,6 +2383,13 @@ void MM_DEVICE::MMLiveStop(const TCHAR* Why, FString& Reply, UBOOL bNote)
 	MMLiveAudioEnd();
 	MMLive::On = 0;
 	bOn = 0;
+	if (GMMLiveRes)
+	{
+		GMMResW = GMMResH = 0;
+		GMMHudLock = 0;
+		GMMHudFilter = 0;
+		GMMLiveRes = 0;
+	}
 	MMVid::End();
 	MMVid::SetLive(false);
 	MMCap::SetFullPower(false);

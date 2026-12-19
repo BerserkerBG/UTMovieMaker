@@ -550,7 +550,7 @@ function StartRec()
 	default.bRecordingNow = true;
 	if (bDetailedLog)
 	{
-		Log("UTMOVIEMAKER: start v101 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
+		Log("UTMOVIEMAKER: start v102 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
 		Log("MMCORE: dump total=" $ D.Driver.GetTotalTime() $ " start=" $ D.Driver.GetStartTime()
 			$ " playbackMode=" $ D.Driver.PlayBackMode $ " useShot=" $ bUseShot
 			$ " scaleTextures=" $ bScaleTextures $ " levelT=" $ Level.TimeSeconds
@@ -741,21 +741,37 @@ static function string TakeOptions()
 }
 
 // A live recording's options (the renderer's MOVIELIVE, and MOVIEREC
-// outside a demo): the takes' folder, name, frame rate and quality; the
-// renderer picks the video format the machine encodes best. UNPAUSE=1: a
-// paused single-player game plays as the recording starts (bUnpauseOnRecord).
+// outside a demo): the takes' folder, name, video format, frame rate and
+// quality. The format is the Output Format when that is a video one; with an
+// image format the renderer picks the video format the machine encodes best
+// (a live recording is a video file). UNPAUSE=1: a paused single-player game
+// plays as the recording starts (bUnpauseOnRecord). RES=<W>x<H>: the custom
+// resolution, with its HUD lock, as for a demo's take (MOVIERES).
 static function string LiveOptions()
 {
-	local string P;
+	local string P, F;
 
 	P = default.CapturePath;
 	if (P == "")
 		P = "..\\MovieMakerRecordings";
-	return "FORMAT=AUTO QUALITY=" $ Clamp(default.CaptureQuality, 1, 100)
+	F = "AUTO";
+	if (IsVideo(default.CaptureFormat))
+		F = FormatName(default.CaptureFormat);
+	return "FORMAT=" $ F @ "QUALITY=" $ Clamp(default.CaptureQuality, 1, 100)
 		@ "THREADS=" $ ThreadsWord() @ "FPS=" $ int(FClamp(default.CaptureFrameRate, 10.0, 240.0) + 0.5)
 		@ "UNPAUSE=" $ int(default.bUnpauseOnRecord)
+		@ ResOption()
 		@ "PATH=\"" $ P $ "\""
 		@ PatternOption();
+}
+
+// RES=<W>x<H> HUDLOCK= HUDFILTER= with a custom resolution, else nothing.
+static function string ResOption()
+{
+	if (!default.bCustomRes || default.ResW <= 0 || default.ResH <= 0)
+		return "";
+	return "RES=" $ Clamp(default.ResW, 64, 16384) $ "x" $ Clamp(default.ResH, 64, 16384)
+		@ "HUDLOCK=" $ int(default.bHudLock) @ "HUDFILTER=" $ Min(default.HudFilter, 2);
 }
 
 // THREADS=: ALL with Use all hardware resources (every thread, normal

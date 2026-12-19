@@ -1,5 +1,5 @@
-UTMovieMaker v101
-=================
+UTMovieMaker v102
+=========================
 
 UTMovieMaker is made for filming high-quality footage from Unreal
 Tournament demos with the purpose of movie making. It records every
@@ -57,9 +57,10 @@ Good to know:
 - UTMovieMaker's settings are saved in System\UTMovieMaker.ini, and the
   renderer's and audio driver's settings in System\UnrealTournament.ini.
 - While a demo plays, the bottom of the window shows its timeline. Click
-  or drag to seek, and use Pause. If your camera path tool shares its
-  path, the path appears as an orange line, with Play Camera and Seek
-  Point 1 beside Pause.
+  or drag to seek, use -15s and +15s to jump back or forward 15 seconds,
+  and use Pause. If your camera path tool shares its path, the path
+  appears as an orange line, with Play Camera and Seek Point 1 beside the
+  other buttons.
 - Each tab has Reset to Defaults (that tab) and Reset All Settings (every
   tab). Both ask first. Reset to Defaults on a Matte or Effects tab also
   switches that effect off. Reset All Settings switches every effect off
@@ -139,9 +140,11 @@ Movie Maker
   Quality         For formats that compress, like JPG and .mp4. Higher =
                   better and bigger (70). Around 90 is hard to tell from
                   lossless.
-  Resolution      The game's resolution, or (Demos only) any size and
-                  aspect ratio you choose, for example 4K on a 1440p
-                  screen. Type the width and height in the boxes beside it.
+  Resolution      The game's resolution, or any size and aspect ratio you
+                  choose, for example 4K on a 1440p screen. Type the width
+                  and height in the boxes beside it. Works in demos and in
+                  live recordings while playing or spectating; while
+                  recording, the window shows the picture fitted in.
   HUD Lock        Lock the scaling of all HUD elements when using higher
                   custom resolutions than your game resolution. On by
                   default. Beside it, how it is scaled:

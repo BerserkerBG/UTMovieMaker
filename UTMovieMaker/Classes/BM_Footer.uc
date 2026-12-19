@@ -2,9 +2,10 @@
 // BM_Footer - the strip at the bottom of the UTMovieMaker window: the demo's
 // timeline and its buttons, under every tab.
 //
-// On its own it is the demo's timeline and Pause, through udemo: the
-// position read from udemo's driver, a seek asked for as typing "seekto" in
-// the console does, the pause set on udemo's spectator.
+// On its own it is the demo's timeline, -15s, Pause and +15s, through udemo:
+// the position read from udemo's driver, a seek asked for as typing "seekto"
+// in the console does (the two jumps too, from where the demo is), the pause
+// set on udemo's spectator.
 //
 // A camera path tool can add to it, unasked. Each frame the footer looks for
 // an actor in the level that publishes the timeline's state as plain values
@@ -14,7 +15,7 @@
 // Camera and Seek Point 1, which summon the keybind actions it names
 // (TimelinePlay, TimelineSeek); Pause then goes through it too
 // (TimelinePause), as it knows states the plain pause does not. Without one, nothing of this shows: the footer is the
-// timeline and Pause alone.
+// timeline and its three buttons alone.
 //
 // While a take records, nothing here is enabled: a seek or a pause would be
 // in the frames. With no demo playing the strip is not shown at all and the
@@ -23,6 +24,7 @@
 class BM_Footer extends UWindowDialogClientWindow;
 
 var UWindowSmallButton PauseBtn, PlayBtn, SeekBtn;
+var UWindowSmallButton BackBtn, FwdBtn;   // -15s and +15s, either side of Pause
 var UWindowSmallCloseButton CloseBtn;
 var BM_TabButton PlayStuck;   // PlayBtn, as the button type that can be held down
 
@@ -67,6 +69,16 @@ function Created()
 	PauseBtn.SetText("Pause");
 	PauseBtn.SetFont(F_Normal);
 	PauseBtn.SetHelpText("Pause or unpause the demo.");
+
+	BackBtn = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 4, 24, 40, 16));
+	BackBtn.SetText("-15s");
+	BackBtn.SetFont(F_Normal);
+	BackBtn.SetHelpText("Back 15 seconds.");
+
+	FwdBtn = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 4, 24, 40, 16));
+	FwdBtn.SetText("+15s");
+	FwdBtn.SetFont(F_Normal);
+	FwdBtn.SetHelpText("Forward 15 seconds.");
 
 	PlayStuck = BM_TabButton(CreateControl(class'BM_TabButton', 68, 24, 84, 16));
 	PlayBtn = PlayStuck;
@@ -169,6 +181,16 @@ function SeekFrac(float F)
 	T = StartTime() + FClamp(F, 0.0, 1.0) * PlayLength();
 	T = FClamp(T, StartTime(), StartTime() + PlayLength() - 1.0);
 	GetPlayerOwner().ConsoleCommand("seekto" @ T);
+}
+
+// From where the demo is, by D seconds, as a click on the bar there would.
+function SeekBy(float D)
+{
+	if (Spec() == None || Seeking() || Taking())
+		return;
+	DragFrac = FClamp((PlayPos() + D) / PlayLength(), 0.0, 1.0);
+	bHoldFrac = true;
+	SeekFrac(DragFrac);
 }
 
 function TogglePause()
@@ -524,6 +546,8 @@ function BeforePaint(Canvas C, float X, float Y)
 
 	bOff = Spec() == None || Taking();
 	PauseBtn.bDisabled = bOff;
+	BackBtn.bDisabled = bOff;
+	FwdBtn.bDisabled = bOff;
 	PlayBtn.bDisabled = bOff;
 	SeekBtn.bDisabled = bOff;
 	if (Paused())
@@ -535,7 +559,9 @@ function BeforePaint(Canvas C, float X, float Y)
 	BX = 4;
 	if (bToolRow)
 		BX = PlaceBtn(C, PlayBtn, BX, "Play Camera", "");
+	BX = PlaceBtn(C, BackBtn, BX, "-15s", "");
 	BX = PlaceBtn(C, PauseBtn, BX, "Unpause", "Pause");
+	BX = PlaceBtn(C, FwdBtn, BX, "+15s", "");
 	if (bToolRow)
 		BX = PlaceBtn(C, SeekBtn, BX, "Seek Point 1", "");
 }
@@ -576,6 +602,10 @@ function Notify(UWindowDialogControl C, byte E)
 		return;
 	if (C == PauseBtn)
 		TogglePause();
+	else if (C == BackBtn)
+		SeekBy(-15.0);
+	else if (C == FwdBtn)
+		SeekBy(15.0);
 	else if (C == PlayBtn)
 		ToolAction("TimelinePlay");
 	else if (C == SeekBtn)

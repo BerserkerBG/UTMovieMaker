@@ -265,6 +265,9 @@ void UOpenGLRenderDevice::MMHudOnTop(INT Kind)
 	of demos. Outside a demo's playback, in a game online or off, their
 	commands are refused here, in the renderer, whoever sends them; what a
 	demo left switched on is switched off before the next frame is drawn.
+	The one exception is a live recording's own resolution (MOVIELIVE ...
+	RES=, MM_Capture.cpp): it only changes the size the frame is drawn at,
+	and it lasts as long as the recording.
 	The actor hook (MM_ActorHook.cpp) is put in wherever the game runs
 	(demos, offline, online), for Brighter Pawns and bloom's sources.
 -----------------------------------------------------------------------------*/
@@ -287,7 +290,8 @@ void UOpenGLRenderDevice::MMLockFrame(BYTE* InHitData)
 		GMMDepthView = 0;
 		for ( INT L = 0; L < MM_BG_LAYERS; L++ )
 			GMMBg[L].On = 0;
-		GMMResW = GMMResH = 0;
+		if ( !GMMLiveRes )
+			GMMResW = GMMResH = 0;
 		GMMXRayFrames = 0;
 		GMMDetailForce = 0;
 	}

@@ -32,13 +32,19 @@ fetch() {
 }
 
 # checkout <name> <dest>  -> shallow clone of a GIT_PINS entry, commit verified
+# (a server's passing error - an HTTP 500 mid-clone - gets two more tries)
 checkout() {
-  local name=$1 dest=$2 n url tag commit
+  local name=$1 dest=$2 n url tag commit try
   while read -r n url tag commit; do
     [ "$n" = "$name" ] || continue
     if [ ! -d "$dest/.git" ] || [ "$(git -C "$dest" rev-parse HEAD)" != "$commit" ]; then
-      rm -rf "$dest"
-      git -c advice.detachedHead=false clone -q --depth 1 --filter=blob:none ${SPARSE:+--sparse} -b "$tag" "$url" "$dest"
+      for try in 1 2 3; do
+        rm -rf "$dest"
+        git -c advice.detachedHead=false clone -q --depth 1 --filter=blob:none ${SPARSE:+--sparse} -b "$tag" "$url" "$dest" && break
+        [ "$try" = 3 ] && { echo "$name: could not clone $url" >&2; return 1; }
+        echo "$name: clone failed, trying again in $((try * 30)) s" >&2
+        sleep $((try * 30))
+      done
       [ -z "${SPARSE:-}" ] || git -C "$dest" sparse-checkout set $SPARSE
     fi
     [ "$(git -C "$dest" rev-parse HEAD)" = "$commit" ] || { echo "$name: $tag is not $commit" >&2; return 1; }

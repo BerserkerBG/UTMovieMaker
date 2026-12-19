@@ -15,6 +15,9 @@
 // And the recorder's smoothing (BM_RecSmooth), made here once and left to
 // itself: it does its work in its own update, earlier in the frame, so the
 // effects see the recorder where it is drawn.
+//
+// And the player the spectator watches, watched again after a seek back
+// (KeepView).
 //=============================================================================
 class BM_Core extends Actor;
 
@@ -29,6 +32,10 @@ var BM_RecSmooth Smooth;        // the recorder's smoothing (see the top)
 var BM_NPLGuard NPLGuard;       // keeps NPLoader's client code out of a demo (see Frame)
 var int Serial;                 // this core's number, given by BM_Watch (see BM_MatteState)
 var string SentHud, SentBloom, SentGrade;  // what the renderer was told last (MOVIEHUD, MOVIEBLOOM, MOVIEGRADE)
+var int KeepID;                 // PlayerID of the player watched, -1 for none (see KeepView)
+var bool bKeepBehind;           // whether he was watched from behind
+var bool bInSeek;               // udemo was seeking last frame
+var float KeepUntil;            // demo time he is looked for until after a seek, 0 when not looking
 
 // Once a frame, from BM_Watch.
 //
@@ -40,6 +47,7 @@ var string SentHud, SentBloom, SentGrade;  // what the renderer was told last (M
 function Frame(BM_Watch W)
 {
 	FindDemo();
+	KeepView();
 	RenderFrame();
 	if (Spec != None && (Smooth == None || Smooth.bDeleteMe))
 		Smooth = Spawn(class'BM_RecSmooth');
@@ -200,6 +208,104 @@ function FindDemo()
 		Rec = None;
 }
 
+// The player watched before a seek, watched again after it.
+//
+// After a seek back udemo looks for the player it showed once, one tick
+// after the seek, by PlayerID alone (DemoPlaybackSpec.EndSeek). The demo
+// has made the players again by then, but near its start a pawn's
+// PlayerReplicationInfo can still be unlinked (the link comes a frame or
+// more later). And udemo's own spectator has PlayerID 0, as has the first
+// one who joined the server. Either way the view falls to the spectator's
+// own camera, or stays on the player's copy from before the seek.
+//
+// So the player is noted every frame, and after a seek he is looked for
+// every frame until he is watched again, for 2 seconds of the demo (any
+// time while it is paused). His PlayerReplicationInfo already points at
+// his new pawn (Owner) on the frame the seek lands, so he is found then,
+// paused or not. Spectators and udemo's spectator are left out. A player
+// the user picks meanwhile is kept. Not while the view is locked on the
+// recorder (bLockOn): udemo keeps that one itself.
+function KeepView()
+{
+	local Pawn P, Found;
+	local float T;
+
+	if (Spec == None || Spec.bLockOn)
+	{
+		KeepID = -1;
+		KeepUntil = 0.0;
+		bInSeek = false;
+		return;
+	}
+	if (Spec.bSeeking || Spec.SeekTick > 0)
+	{
+		bInSeek = true;
+		return;
+	}
+	T = Spec.Driver.GetCurrentTime();
+	if (bInSeek)
+	{
+		bInSeek = false;
+		if (KeepID >= 0)
+			KeepUntil = T + 2.0;
+	}
+	if (KeepUntil > 0.0)
+	{
+		if (Watchable(Spec.ViewTarget) || T > KeepUntil)
+			KeepUntil = 0.0;
+		else
+		{
+			foreach AllActors(class'Pawn', P)
+				if (Watchable(P) && InfoOf(P).PlayerID == KeepID)
+				{
+					Found = P;
+					break;
+				}
+			if (Found == None)
+				return;
+			Spec.ViewTarget = Found;
+			Spec.bBehindView = bKeepBehind;
+			KeepUntil = 0.0;
+		}
+	}
+	P = Pawn(Spec.ViewTarget);
+	if (Watchable(P))
+	{
+		KeepID = InfoOf(P).PlayerID;
+		bKeepBehind = Spec.bBehindView;
+	}
+	else
+		KeepID = -1;
+}
+
+// A pawn's PlayerReplicationInfo, linked or (just after a seek back) not
+// linked yet: then the one that points at the pawn.
+function PlayerReplicationInfo InfoOf(Pawn P)
+{
+	local PlayerReplicationInfo R;
+
+	if (P.PlayerReplicationInfo != None)
+		return P.PlayerReplicationInfo;
+	foreach AllActors(class'PlayerReplicationInfo', R)
+		if (R.Owner == P && !R.bDeleteMe)
+			return R;
+	return None;
+}
+
+// A player the spectator can watch: in the level, not a spectator, not
+// udemo's spectator itself.
+function bool Watchable(Actor A)
+{
+	local Pawn P;
+	local PlayerReplicationInfo R;
+
+	P = Pawn(A);
+	if (P == None || P.bDeleteMe || P == Spec)
+		return false;
+	R = InfoOf(P);
+	return R != None && !R.bIsSpectator;
+}
+
 // BM_Keeper calls this before the level goes: everything back as it was.
 function Shutdown()
 {
@@ -243,6 +349,7 @@ event Destroyed()
 
 defaultproperties
 {
+	KeepID=-1
 	bHidden=True
 	RemoteRole=ROLE_None
 	DrawType=DT_None

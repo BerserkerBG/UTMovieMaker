@@ -87,6 +87,7 @@ extern DOUBLE GMMQueueLastWait;     // the frame-queue wait after the last swap,
 // MOVIERES W H: the game renders at W x H into GMMResFBO; the window shows it
 // letterboxed. 0 0 is off.
 extern INT    GMMResW, GMMResH;
+extern UBOOL  GMMLiveRes;           // GMMResW/H set by a live recording (MOVIELIVE RES=), kept outside a demo
 extern INT    GMMHudLock;           // MOVIERES ... HUDLOCK=1: the HUD laid out at the window's size and scaled up
 extern INT    GMMHudFilter;         // ... HUDFILTER= 0 smooth, 1 crisp, 2 nearest neighbour
 extern FLOAT  GMMHudScale;          // this frame's HUD scale (1: none) - set at EndFlash

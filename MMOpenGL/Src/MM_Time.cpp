@@ -450,20 +450,24 @@ namespace MMTexAnim
 			debugf(TEXT("%ls: the clock read in UTexture::Tick not found - textures without a frame rate stay on real time"), MM_LOG);
 			return;
 		}
-		for (INT Step = 1; Step < 30000 && !Thunk; Step++)
-		{
-			BYTE* Try = (BYTE*)Eng - (SIZE_T)Step * 0x10000;
-			if (Try < (BYTE*)0x10000)
-				break;
-			Thunk = (BYTE*)VirtualAlloc(Try, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
-		}
+		// (made once: a second Install, after a net game, finds it made)
 		if (!Thunk)
-			return;
-		BYTE* t = Thunk;
-		*t++ = 0x48; *t++ = 0x89; *t++ = 0xD9;                   // mov rcx, rbx (the texture)
-		*t++ = 0x48; *t++ = 0xB8; *(void**)t = (void*)&Clock; t += 8;   // mov rax, Clock
-		*t++ = 0xFF; *t++ = 0xE0;                                // jmp rax
-		FlushInstructionCache(GetCurrentProcess(), Thunk, 32);
+		{
+			for (INT Step = 1; Step < 30000 && !Thunk; Step++)
+			{
+				BYTE* Try = (BYTE*)Eng - (SIZE_T)Step * 0x10000;
+				if (Try < (BYTE*)0x10000)
+					break;
+				Thunk = (BYTE*)VirtualAlloc(Try, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+			}
+			if (!Thunk)
+				return;
+			BYTE* t = Thunk;
+			*t++ = 0x48; *t++ = 0x89; *t++ = 0xD9;                   // mov rcx, rbx (the texture)
+			*t++ = 0x48; *t++ = 0xB8; *(void**)t = (void*)&Clock; t += 8;   // mov rax, Clock
+			*t++ = 0xFF; *t++ = 0xE0;                                // jmp rax
+			FlushInstructionCache(GetCurrentProcess(), Thunk, 32);
+		}
 		const INT64 D = (INT64)(Thunk - (P + 5));
 		if (D < INT_MIN || D > INT_MAX)
 			return;
@@ -502,32 +506,39 @@ namespace MMTexAnim
 			debugf(TEXT("%ls: the clock read in UTexture::Tick not found - textures without a frame rate stay on real time"), MM_LOG);
 			return;
 		}
-		for (INT Step = 1; Step < 30000 && !Thunk; Step++)
-		{
-			BYTE* Try = Eng - (SIZE_T)Step * 0x10000;
-			if (Try < (BYTE*)0x10000)
-				break;
-			void* M = mmap(Try, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-			if (M == MAP_FAILED)
-				continue;
-			const SQWORD Dist = (SQWORD)((BYTE*)M - (P + 5));
-			if (Dist < INT_MIN || Dist > INT_MAX)
-			{
-				munmap(M, 4096);
-				continue;
-			}
-			Thunk = (BYTE*)M;
-		}
+		// The thunk is made once and then made read-only: a second Install,
+		// after a net game took the call back (Uninstall), finds it made and
+		// must not write it again - that write crashed the game on leaving
+		// a server.
 		if (!Thunk)
 		{
-			debugf(TEXT("%ls: no room near Engine.so - textures without a frame rate stay on real time"), MM_LOG);
-			return;
+			for (INT Step = 1; Step < 30000 && !Thunk; Step++)
+			{
+				BYTE* Try = Eng - (SIZE_T)Step * 0x10000;
+				if (Try < (BYTE*)0x10000)
+					break;
+				void* M = mmap(Try, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+				if (M == MAP_FAILED)
+					continue;
+				const SQWORD Dist = (SQWORD)((BYTE*)M - (P + 5));
+				if (Dist < INT_MIN || Dist > INT_MAX)
+				{
+					munmap(M, 4096);
+					continue;
+				}
+				Thunk = (BYTE*)M;
+			}
+			if (!Thunk)
+			{
+				debugf(TEXT("%ls: no room near Engine.so - textures without a frame rate stay on real time"), MM_LOG);
+				return;
+			}
+			BYTE* t = Thunk;
+			*t++ = 0x48; *t++ = 0x89; *t++ = 0xDF;                   // mov rdi, rbx (the texture)
+			*t++ = 0x48; *t++ = 0xB8; *(void**)t = (void*)&Clock; t += 8;   // mov rax, Clock
+			*t++ = 0xFF; *t++ = 0xE0;                                // jmp rax
+			mprotect(Thunk, 4096, PROT_READ | PROT_EXEC);
 		}
-		BYTE* t = Thunk;
-		*t++ = 0x48; *t++ = 0x89; *t++ = 0xDF;                   // mov rdi, rbx (the texture)
-		*t++ = 0x48; *t++ = 0xB8; *(void**)t = (void*)&Clock; t += 8;   // mov rax, Clock
-		*t++ = 0xFF; *t++ = 0xE0;                                // jmp rax
-		mprotect(Thunk, 4096, PROT_READ | PROT_EXEC);
 		BYTE Call[5];
 		Call[0] = 0xE8;                                          // call Thunk
 		*(INT*)(Call + 1) = (INT)(Thunk - (P + 5));
@@ -611,18 +622,38 @@ UBOOL MMFilmCommand(const TCHAR* Cmd)
 	paused) and takes it again when the pause ends: a paused demo cannot be
 	looked around in, and the pointer leaves the window. With the setting
 	on, while a demo plays, the mouse is taken again right after the game
-	let go of it. Not while a menu shows its pointer (bShowWindowsMouse);
-	taken again when the menu closes with the pause still on. Never outside
-	a demo, never in full screen (where the game keeps it anyway).
+	let go of it. Never outside a demo, never in full screen (where the
+	game keeps it anyway).
+
+	While a menu shows its pointer (bShowWindowsMouse: the menus, the
+	console, any window) the mouse is let go again, as the game would have
+	it: held, the viewport keeps the system's pointer away
+	(bWindowsMouseAvailable off), so the menus drew UT's own pointer, as in
+	full screen, and the pointer could not leave the window. Taken again
+	when the menu closes with the pause still on.
 -----------------------------------------------------------------------------*/
 
 void MM_DEVICE::MMPauseMouseFrame()
 {
-	static INT Frames = 0;       // frames in a row the mouse was wanted through a pause
-	const UBOOL Want = DemoPauseMouse && GMMInDemo && !GIsEditor && Viewport && Viewport->Actor && Viewport->Actor->Level
-		&& Viewport->Actor->Level->Pauser != TEXT("") && !Viewport->bShowWindowsMouse && !Viewport->IsFullscreen();
-	if ( !Want )
+	static INT   Frames = 0;     // frames in a row the mouse was wanted through a pause
+	static UBOOL Held = 0;       // taken here, and not let go since
+	const UBOOL Paused = DemoPauseMouse && GMMInDemo && !GIsEditor && Viewport && Viewport->Actor && Viewport->Actor->Level
+		&& Viewport->Actor->Level->Pauser != TEXT("") && !Viewport->IsFullscreen();
+	if ( Paused && Viewport->bShowWindowsMouse )
 	{
+		if ( Held )
+		{
+			Viewport->SetMouseCapture(0, 0, 0);
+			debugf(TEXT("%ls: a menu is open - the mouse is let go"), MM_LOG);
+		}
+		Held = 0;
+		Frames = 0;
+		return;
+	}
+	if ( !Paused )
+	{
+		// (the pause over: the game takes the mouse itself)
+		Held = 0;
 		Frames = 0;
 		return;
 	}
@@ -630,7 +661,10 @@ void MM_DEVICE::MMPauseMouseFrame()
 	// case the pause was set after this frame's Lock and it let go a tick later.
 	++Frames;
 	if ( Frames == 2 || Frames == 4 )
+	{
 		Viewport->SetMouseCapture(1, 1, 1);
+		Held = 1;
+	}
 	if ( Frames == 2 )
 		debugf(TEXT("%ls: demo paused - the mouse stays with the view"), MM_LOG);
 }

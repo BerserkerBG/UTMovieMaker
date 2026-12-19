@@ -18,7 +18,8 @@
 //
 // Outside a demo the same button and key make a live recording: the
 // renderer records the game as it is played, into one video file with its
-// sound (MOVIELIVE), with the folder, name, frame rate and quality set here.
+// sound (MOVIELIVE), with the folder, name, video format, frame rate and
+// quality set here.
 //
 // Starting a take from here closes the window and the menu: nothing is
 // captured while the menu is up, so the take would otherwise sit still
@@ -114,8 +115,8 @@ function Created()
 		"Control the quality of the output, if the format supports it. Higher quality = bigger file size.");
 	RowById(2).Quantum = 1.0;
 	SetWhole(2, 1);
-	AddPick(10, "Resolution", "Use game resolution|Custom (Demos only)",
-		"Demos only. You can record demos at any custom resolution and ratio.");
+	AddPick(10, "Resolution", "Use game resolution|Custom",
+		"You can record at any custom resolution and ratio, in demos and while playing or spectating. While recording, the window shows the picture fitted in.");
 	PickW[NumPicks - 1] = 120;   // narrower: the size boxes follow it
 	ResWBox = NumBox(LastY, "W");
 	ResX = UWindowLabelControl(CreateControl(class'UWindowLabelControl', 260, LastY + 2, 10, 14));

@@ -432,7 +432,9 @@ function AddKeyRow(int Fx, string Help, optional string Caption, optional float 
 	RowKeyLabel[i].bAcceptsFocus = False;
 	RowKeyButton[i] = BM_KeyField(CreateControl(class'BM_KeyField', Left + 92, NextY, KeyFieldW, 16));
 	RowKeyButton[i].SetText("-");
-	RowKeyButton[i].SetHelpText("[that row's own help] Escape = cancel, Backspace = unbind, Shift+click = add another key.");
+	if (Right(Help, 1) == ".")
+		Help = Left(Help, Len(Help) - 1);
+	RowKeyButton[i].SetHelpText(Help $ ". Escape = cancel, Backspace = unbind, Shift+click = add another key.");
 	// The tab takes the key pressed, not the field (see the top of this file).
 	RowKeyButton[i].bAcceptsFocus = False;
 	SelectKey(i);

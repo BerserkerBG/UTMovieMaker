@@ -19,6 +19,7 @@ const NTABS  = 4;
 const TABGAP = 3;      // between two tab buttons
 const MINPAD = 8;      // below this, the full labels no longer fit
 const MAXPAD = 20;     // never wider than this, however much room there is
+const PAGE   = "https://github.com/BerserkerBG/UTMovieMaker";
 
 var color ColText, ColRule, ColLead;
 var float PY;          // paint cursor, reset at the top of every Paint
@@ -30,6 +31,8 @@ var bool   bShortCaps, bCapsSet;
 var int    SubTab;     // which sub-tab is showing
 var float  TabY;       // where the tab buttons sit - measured while painting
 var int LastSub;                // the sub-tab open last (its class default: kept while the game runs)
+var color LinkInk, LinkDown;    // the GitHub Page link as UWindowHTMLTextArea draws one, and while pressed
+var float LinkX, LinkY, LinkW, LinkH;   // where it was last drawn
 
 function Created()
 {
@@ -39,6 +42,8 @@ function Created()
 	ColText.R = 0;   ColText.G = 0;   ColText.B = 0;
 	ColRule.R = 160; ColRule.G = 160; ColRule.B = 160;
 	ColLead.R = 0;   ColLead.G = 0;   ColLead.B = 100;
+	LinkInk.B = 255;
+	LinkDown.R = 255;
 	DesiredWidth  = 300;
 	DesiredHeight = 400;   // replaced by the measured height on the first paint
 	Edge = FMax(200, WinWidth - 16);
@@ -133,6 +138,27 @@ function BeforePaint(Canvas C, float X, float Y)
 		TX += TW + Pad + TABGAP;
 	}
 	C.Font = Root.Fonts[F_Normal];
+	if (OverLink())
+		Cursor = Root.HandCursor;
+	else
+		Cursor = Root.NormalCursor;
+}
+
+// Whether the mouse is over the GitHub Page link.
+function bool OverLink()
+{
+	local float MX, MY;
+
+	GetMouseXY(MX, MY);
+	return LinkW > 0 && MX >= LinkX && MX < LinkX + LinkW && MY >= LinkY && MY < LinkY + LinkH;
+}
+
+// The link opens the page in the web browser.
+function Click(float X, float Y)
+{
+	Super.Click(X, Y);
+	if (OverLink())
+		GetPlayerOwner().ConsoleCommand("start" @ PAGE);
 }
 
 // A button notifies with DE_Click, not DE_Change.
@@ -324,6 +350,29 @@ function Head(Canvas C, string S)
 	PY += 20;
 }
 
+// "GitHub Page" and the page's address as a link, drawn and underlined as
+// the game's HTML text draws one.
+function PageLink(Canvas C)
+{
+	local float W, H;
+
+	C.Font = Root.Fonts[F_Normal];
+	C.DrawColor = ColText;
+	ClipText(C, MARGIN, PY, "GitHub Page ");
+	TextSize(C, "GitHub Page ", W, H);
+	LinkX = MARGIN + W;
+	TextSize(C, PAGE, LinkW, LinkH);
+	LinkY = PY;
+	if (OverLink() && bMouseDown)
+		C.DrawColor = LinkDown;
+	else
+		C.DrawColor = LinkInk;
+	ClipText(C, LinkX, PY, PAGE);
+	DrawStretchedTexture(C, LinkX, PY + LinkH - 1, LinkW, 1, Texture'UWindow.WhiteTexture');
+	C.DrawColor = ColText;
+	PY += 16;
+}
+
 // A bold heading with a divider under it.
 function Section(Canvas C, string S)
 {
@@ -357,6 +406,8 @@ function Paint(Canvas C, float X, float Y)
 	PY = 8;
 
 	Head(C, class'BM_Window'.default.WindowTitle);
+	PageLink(C);
+	Gap();
 	Say(C, "UTMovieMaker is made for filming high-quality footage from demos with the purpose of movie making. It renders every single frame without drops, so the game may run slower than real time while"
 		@ "filming. In return, no frame is ever dropped and the footage is perfectly smooth. The full toolset works only with demo play (using Demo Manager/udemo). Live games can be recorded as well."
 		@ "UTMovieMaker comes with its own renderer (MMOpenGL) and audio driver (MMOpenAL). This mod requires you to have both of them running in order for it to work.");
@@ -402,8 +453,8 @@ function PaintGuide(Canvas C)
 	Say(C, "UTMovieMaker's settings are saved in System\\UTMovieMaker.ini, and the renderer's and audio driver's settings in System\\UnrealTournament.ini.");
 	Gap();
 	Section(C, "The timeline");
-	Say(C, "While a demo plays, the bottom of the window shows its timeline. Click or drag to seek, and use Pause. If your camera path tool shares its path, the path appears as an orange line, with Play Camera"
-		@ "and Seek Point 1 beside Pause.");
+	Say(C, "While a demo plays, the bottom of the window shows its timeline. Click or drag to seek, use -15s and +15s to jump back or forward 15 seconds, and use Pause. If your camera path tool shares its path, the path appears"
+		@ "as an orange line, with Play Camera and Seek Point 1 beside the other buttons.");
 }
 
 // One line per tab of the window.
@@ -451,7 +502,7 @@ function PaintRecording(Canvas C)
 	Section(C, "Output");
 	BoldCombo(C, "Output Format", "Video or images. Lossless and near lossless formats keep full quality for editing (MagicYUV, UT Video, FFV1, PNG, ProRes, DNxHR). Small formats (H.264, H.265, MPEG-4) make small files for sharing.");
 	BoldCombo(C, "Quality", "For formats that compress, like JPG and .mp4. Higher = better and bigger. Around 90 is hard to tell from lossless.");
-	BoldCombo(C, "Resolution", "Record at the game's resolution, or at any size and aspect ratio you choose, for example 4K on a 1440p screen. Demos only.");
+	BoldCombo(C, "Resolution", "Record at the game's resolution, or at any size and aspect ratio you choose, for example 4K on a 1440p screen. Works in demos and in live recordings while playing or spectating.");
 	BoldCombo(C, "HUD Lock", "Lock the scaling of all HUD elements when using higher custom resolutions than your game resolution.");
 	BoldCombo(C, "Record sound", "Saves the game's sound with your footage, inside the video or as a separate .wav file. It stays in sync even when recording is slower than real time. Needs MMOpenAL.");
 	BoldCombo(C, "Demo music timing", "Controls which section to play when filming demos.");
