@@ -56,7 +56,6 @@ var BM_Core Core;               // the one that made this
 var DemoPlaybackSpec Spec;      // udemo's spectator, whose screen this is (from Core)
 var Pawn Rec;                   // the player echoed: the recorder (Core.Rec) or one picked by name (see Who)
 var Pawn LastRec;               // the one the ring was noted for
-var bool bRecSeen;              // he was to be seen in this frame, as he really is (for Status)
 
 var Actor Echo[256];            // BM_Body while bBodies, else BM_Echo
 var bool bBodies;
@@ -116,7 +115,6 @@ function Frame()
 		LastRec = Rec;
 	}
 	// Asked here, before Matte dresses him up (he may not be drawn then).
-	bRecSeen = Seen();
 	// A seek is still being finished: udemo counts a few frames after one.
 	if (Spec.bSeeking || Spec.SeekTick != 0)
 	{
@@ -486,6 +484,7 @@ function Show(Actor E, int A, int B, float F, float Glow)
 	}
 	E.SetLocation(L);
 	E.SetRotation(R);
+	E.Instigator = Rec;   // (whose echo it is: a custom shader may show him with another mesh)
 	E.Mesh = RingMesh[A];
 	E.AnimSequence = RingSeq[A];
 	E.AnimFrame = Fr;
@@ -565,7 +564,6 @@ function Clear()
 		Hide(k);
 }
 
-// What the Echo Repeater tab says under its Enable box.
 // The player to echo: the recorder, or the one whose name the settings
 // give (as the scoreboard shows it; None while he is not in the level).
 function Pawn Who()
@@ -584,21 +582,15 @@ function Pawn Who()
 	return None;
 }
 
-function string Status()
+// Why there is nobody to echo, if there is nobody (the tab says it when the
+// Repeater is switched on).
+function string Trouble()
 {
-	if (Core.Spec == None)
-		return "No demo is playing.";
-	if (class'BM_RepeaterSettings'.default.Target == 1 && Rec == None)
-		return "No player named \"" $ class'BM_RepeaterSettings'.default.TargetName $ "\" is here now.";
+	if (class'BM_RepeaterSettings'.default.Target == 1 && Who() == None)
+		return "No player named" @ class'BM_RepeaterSettings'.default.TargetName @ "is here now.";
 	if (class'BM_RepeaterSettings'.default.Target == 0 && Core.Rec == None)
-		return "This demo has no recorder to echo (a server's demo).";
-	if (!class'BM_RepeaterSettings'.default.bEnabled)
-		return "A demo is playing. The Repeater is off.";
-	if (Rec == None || !bRecSeen)
-		return "The player echoed is not to be seen just now.";
-	if (Rec.PlayerReplicationInfo != None)
-		return "Echoing" @ Rec.PlayerReplicationInfo.PlayerName $ ".";
-	return "Echoing the recorder.";
+		return "This demo has no recorder to echo. A server recorded it. Pick a player by name.";
+	return "";
 }
 
 // BM_Core calls this before a level change.

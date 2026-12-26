@@ -67,7 +67,7 @@ void UOpenGLRenderDevice::UpdateTextureFormat( UBOOL& FlushTextures)
 		FlushTextures = true;
 	}
 
-	if ( AlwaysMipmap != PL_AlwaysMipmap )
+	if ( GenerateMipmaps != PL_GenerateMipmaps )
 		FlushTextures = true;
 
 	if ( !bTextureFormatSetup )
@@ -200,7 +200,8 @@ f_TextureConvert FTextureUploadState::SelectSoftwareConversion()
 	if ( !Info->bRealtime && (InitialFormat == TEXF_P8) )
 	{
 		// Choose RGB9_E5 if this resembles a decal texture
-		if ( FOpenGLBase::SupportsRGB9_E5 && !(PolyFlags & PF_Masked) )
+		// (MMOpenGL: not one whose mipmaps are made, unless it is drawn as one)
+		if ( FOpenGLBase::SupportsRGB9_E5 && !(PolyFlags & PF_Masked) && (!bMakeMips || (PolyFlags & PF_Modulated)) )
 		{
 			// See if top left pixel in base mip is grey and check if there's no alpha channel
 			FMipmapBase* BaseMip = Info->Mips[CurrentMip];
@@ -235,6 +236,13 @@ f_TextureConvert FTextureUploadState::SelectSoftwareConversion()
 	{
 		Format = TEXF_RGBA8_;
 		return &ConvertP8_RGBA8;
+	}
+
+	// MMOpenGL: a compressed texture whose mipmaps are made
+	if ( bMakeMips && FIsCompressedFormat(InitialFormat) )
+	{
+		Format = TEXF_RGBA8_;
+		return &MMMipsUnpack;
 	}
 
 	// Choose RGBA8 for lightmaps, no conversion needed

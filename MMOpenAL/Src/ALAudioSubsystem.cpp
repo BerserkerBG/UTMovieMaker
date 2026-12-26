@@ -209,6 +209,58 @@ bool FillSingleBuffer(ALAudioMusicHandle *MusicHandle, char OggBufferData[MUSIC_
 
 	return 1;
 }
+#if !RUNE_CLASSIC
+// Main thread: queues a decoder command. Returns 0 if the ring is full; a slot the decoder
+// owner has not applied yet is never overwritten.
+UBOOL PostMusicCommand(ALAudioMusicHandle* MusicHandle, INT Type, INT Value)
+{
+	const INT Head = MusicHandle->CommandHead;
+	const INT Next = (Head + 1) & (MUSIC_COMMANDS - 1);
+	if (Next == FPlatformAtomics::AtomicRead(&MusicHandle->CommandTail))
+	{
+		debugf(NAME_DevMusic, TEXT("ALAudio: music command queue full, dropping command %i"), Type);
+		return 0;
+	}
+	MusicHandle->Commands[Head].Type = Type;
+	MusicHandle->Commands[Head].Value = Value;
+	FPlatformAtomics::AtomicStore(&MusicHandle->CommandHead, Next); // publishes the filled slot
+	return 1;
+}
+// Applies the queued decoder commands in posting order and publishes the decoder position.
+// Only the decoder owner calls this: the buffering thread while it runs, StartMusic before it starts.
+void SyncMusicDecoder(ALAudioMusicHandle* MusicHandle)
+{
+	const INT Head = FPlatformAtomics::AtomicRead(&MusicHandle->CommandHead);
+	INT Tail = MusicHandle->CommandTail;
+	for (; Tail != Head; Tail = (Tail + 1) & (MUSIC_COMMANDS - 1))
+	{
+		const ALAudioMusicCommand& Command = MusicHandle->Commands[Tail];
+		if (MusicHandle->IsOgg)
+		{
+			if (Command.Type == MUSICCMD_Seek)
+				ov_time_seek(MusicHandle->OggStream, Command.Value);
+			continue; // no orders, restart or stereo mix in OGG
+		}
+		switch (Command.Type)
+		{
+		case MUSICCMD_Order:     xmp_set_position(MusicHandle->xmpcontext, Command.Value); break;
+		case MUSICCMD_Seek:      xmp_seek_time(MusicHandle->xmpcontext, Command.Value * 1000); break;
+		case MUSICCMD_Restart:   xmp_restart_module(MusicHandle->xmpcontext); break;
+		case MUSICCMD_StereoMix: xmp_set_player(MusicHandle->xmpcontext, XMP_PLAYER_MIX, Command.Value); break;
+		}
+	}
+	FPlatformAtomics::AtomicStore(&MusicHandle->CommandTail, Tail); // frees the applied slots
+
+	if (MusicHandle->IsOgg)
+		FPlatformAtomics::AtomicStore(&MusicHandle->PlayTimeMs, (INT)(ov_time_tell(MusicHandle->OggStream) * 1000.0));
+	else
+	{
+		struct xmp_frame_info FrameInfo;
+		xmp_get_frame_info(MusicHandle->xmpcontext, &FrameInfo);
+		FPlatformAtomics::AtomicStore(&MusicHandle->PlayTimeMs, FrameInfo.time);
+	}
+}
+#endif
 DWORD FillSingleSoundBuffer(OggVorbis_File *OggStream, char OggBufferData[SOUND_BUFFER_SIZE])
 {
 	DWORD size = 0;
@@ -281,6 +333,10 @@ void MMRefillMusic(ALAudioMusicHandle* MusicHandle)
 #if !PlayBuffer
 	struct		xmp_frame_info uxmpfi;
 #endif
+	// the decoder owner (whoever refills: the buffering thread or the take)
+	// applies the queued commands first
+	SyncMusicDecoder(MusicHandle);
+
 	ALint processed = 0;
 	alGetSourcei(MusicHandle->musicsource, AL_BUFFERS_PROCESSED, &processed);
 
@@ -414,6 +470,65 @@ private:
 	UBOOL RunnableCancelled = FALSE;
 	ALAudioMusicHandle* MusicHandle = nullptr;
 };
+
+// MMOpenAL: the music's thread is started here, not by the game's
+// GThreadFactory. That one's Kill gives a thread 100 ms and then ends it by
+// force: with GMMMusicLock held if it comes to it, and on Linux with a signal
+// that takes the whole game down. On Linux it may also not wait at all:
+// FRunnableThreadUnix never sets its bThreadJoined, and where the memory it is
+// made in has something there, the thread's object is deleted while the thread
+// still reads it. The game crashed now and then as a map was loaded. This one
+// is always waited for. It looks at EndPlaying at least every 10 ms.
+struct MMMusicThread
+{
+	FRunnable* Work;
+#ifdef _WIN32
+	HANDLE Thread;
+	static unsigned __stdcall Go(void* P)
+#else
+	pthread_t Thread;
+	static void* Go(void* P)
+#endif
+	{
+		FRunnable* W = ((MMMusicThread*)P)->Work;
+		if (W->Init())
+		{
+			W->Run();
+			W->Exit();
+		}
+		return 0;
+	}
+	// Null: it could not be started, and InWork is gone.
+	static MMMusicThread* Start(FRunnable* InWork)
+	{
+		MMMusicThread* T = new MMMusicThread;
+		T->Work = InWork;
+#ifdef _WIN32
+		T->Thread = (HANDLE)_beginthreadex(NULL, 0, Go, T, 0, NULL);
+		if (T->Thread)
+			return T;
+#else
+		if (pthread_create(&T->Thread, NULL, Go, T) == 0)
+			return T;
+#endif
+		delete InWork;
+		delete T;
+		return nullptr;
+	}
+	// Ends it, waits until it has ended, and deletes it and its work.
+	static void End(MMMusicThread* T)
+	{
+		T->Work->Stop();
+#ifdef _WIN32
+		WaitForSingleObject(T->Thread, INFINITE);
+		CloseHandle(T->Thread);
+#else
+		pthread_join(T->Thread, NULL);
+#endif
+		delete T->Work;
+		delete T;
+	}
+};
 #endif //!RUNE_CLASSIC
 
 class DeviceMonitoringRunnable : public FRunnable
@@ -426,7 +541,10 @@ public:
 	DWORD Run() override
 	{
 		auto DeviceSpecifier = alcIsExtensionPresent(NULL, "ALC_ENUMERATE_ALL_EXT") == AL_TRUE ? ALC_ALL_DEVICES_SPECIFIER : ALC_DEVICE_SPECIFIER;
-		
+
+		// The device was just opened on the current default; only later changes count.
+		PreviousDeviceName = strdup(alcGetStringSafe(NULL, DeviceSpecifier));
+
 		while (!RunnableCancelled)
 		{
 			const char* DeviceName = alcGetStringSafe(NULL, DeviceSpecifier);
@@ -995,7 +1113,7 @@ INT UALAudioSubsystem::MMStereoAttrs(ALCint* Attr, INT N)
 
 // MMOpenAL: seconds left of a playing sound; -1 if none of it has
 // been mixed yet.
-static FLOAT MMRemaining(ALAudioSoundInstance& P)
+FLOAT MMRemaining(ALAudioSoundInstance& P)
 {
 	if ( !P.Sound || !P.SourceID || !alIsSource(P.SourceID) || !P.Sound->Handle || P.Sound->Handle == (void*)-1 )
 		return 0.0f;
@@ -1835,10 +1953,8 @@ void UALAudioSubsystem::StopMusic(UMusic* Music)
 
 		if (MusicHandle->BufferingThread)
 		{
-			MusicHandle->BufferingThread->Kill(TRUE, 100);
-			GThreadFactory->Destroy(MusicHandle->BufferingThread);
+			MMMusicThread::End(MusicHandle->BufferingThread);
 			MusicHandle->BufferingThread = nullptr;
-			MusicHandle->BufferingRunnable = nullptr;
 		}
 
         if (MusicHandle->musicsource)
@@ -1877,6 +1993,7 @@ void UALAudioSubsystem::StopMusic(UMusic* Music)
 #endif
 
 #if !RUNE_CLASSIC
+// On failure the error paths Flush(), which frees MusicHandle; callers must not touch it after a 0 return.
 UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 {
 	guard(UALAudioSubsystem::StartMusic);
@@ -1898,6 +2015,8 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 		else
 			MusicHandle->format = AL_FORMAT_STEREO16;
 
+		SyncMusicDecoder(MusicHandle);
+
 		/* Fill OpenAL buffers */
 		for (i = 0; i < MUSIC_BUFFERS; i++)
 		{
@@ -1908,7 +2027,6 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 				Flush();
 				check(Viewport->Actor); // Put these check up front all Viewport->Actor usage. --han
 				Viewport->Actor->Song = NULL;
-				MusicHandle->IsPlaying = FALSE;
 				return 0;
 			}
 
@@ -1927,7 +2045,6 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 			Flush();
 			check(Viewport->Actor); // Put these check up front all Viewport->Actor usage. --han
 			Viewport->Actor->Song = NULL;
-			MusicHandle->IsPlaying = FALSE;
 			return 0;
 		}
 
@@ -1938,7 +2055,6 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 			Flush();
 			check(Viewport->Actor); // Put these check up front all Viewport->Actor usage. --han
 			Viewport->Actor->Song = NULL;
-			MusicHandle->IsPlaying = FALSE;
 			return 0;
 		}
 	}
@@ -1969,6 +2085,9 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 
 		//xmp_set_player(MusicHandle->xmpcontext, XMP_PLAYER_VOLUME, 200);//arbitrary value, must be between 0 and 200
 
+		MusicHandle->PostedStereoMix = MusicStereoMix; // set directly above
+		SyncMusicDecoder(MusicHandle);
+
 		AudioLog(TEXT("ALAudio: playing %s (%s)"), *MusicHandle->MusicTitle, *MusicHandle->MusicType);
 
 		// Fill OpenAL buffers
@@ -1984,7 +2103,6 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 				Flush();
 				check(Viewport->Actor); // Put these check up front all Viewport->Actor usage. --han
 				Viewport->Actor->Song = NULL;
-				MusicHandle->IsPlaying = FALSE;
 				return 0;
 			}
 
@@ -2009,7 +2127,6 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 			Flush();
 			check(Viewport->Actor); // Put these check up front all Viewport->Actor usage. --han
 			Viewport->Actor->Song = NULL;
-			MusicHandle->IsPlaying = FALSE;
 			return 0;
 		}
 		alSourcePlay(MusicHandle->musicsource);
@@ -2019,7 +2136,6 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 			Flush();
 			check(Viewport->Actor); // Put these check up front all Viewport->Actor usage. --han
 			Viewport->Actor->Song = NULL;
-			MusicHandle->IsPlaying = FALSE;
 			return 0;
 		}
 	}
@@ -2029,8 +2145,7 @@ UBOOL UALAudioSubsystem::StartMusic(ALAudioMusicHandle* MusicHandle)
 		return 0;
 	}
 
-	MusicHandle->BufferingRunnable = new ::UpdateBufferRunnable(MusicHandle);
-	MusicHandle->BufferingThread = GThreadFactory->CreateThread(MusicHandle->BufferingRunnable, FALSE, TRUE);
+	MusicHandle->BufferingThread = MMMusicThread::Start(new ::UpdateBufferRunnable(MusicHandle));
 	if (!MusicHandle->BufferingThread)
 	{
 		// Some error occured.
@@ -2255,17 +2370,18 @@ FString TryMpg123(MemDataInfo& memData, ALuint buffer)
 
 	const INT batch = 1024*1024;
 
-	ALuint writePos = 0, got;
+	ALuint writePos = 0;
+	size_t got;
 	TArray<ALubyte> data(batch);
 	while (err == MPG123_OK)
 	{
         //mpg123_read(mpg123_handle *mh,    void *outmemory, size_t outmemsize, size_t *done )
 		got = 0;
-		err = mpg123_read(mh, &data(writePos), static_cast<size_t>(data.Num() - writePos), reinterpret_cast<size_t*>(&got));
+		err = mpg123_read(mh, &data(writePos), static_cast<size_t>(data.Num() - writePos), &got);
 		// Buggie: Store already processed data (if any), which can be here, even if mpg123_read return error
 		if (got > 0)
 		{
-			writePos += got;
+			writePos += (ALuint)got;
 			data.SetSize(INT(writePos + batch)); // TODO: avoid realloc each time
 		}
 	}
@@ -2422,11 +2538,13 @@ void UALAudioSubsystem::RegisterSound(USound* Sound)
 				appMemcpy(&Data(DecodedSize), OggBufferData, ReadSize);
 				DecodedSize += ReadSize;
 			}
+			const ALsizei OggRate = (ALsizei)vorbisInfo->rate; // vorbisInfo dies with ov_clear
+			ov_clear(OggStream);
 			delete MemOggFile.filePtr;
 			delete OggStream;
 			//appMsgf(TEXT("DecodedSize %i Sound->Data.Num( %i %f"),DecodedSize, Sound->Data.Num(), freq);
-			alBufferData(buffer, format, &Data(0), Data.Num(), (ALsizei)vorbisInfo->rate);
-			MMNoteLoudness(buffer, format, &Data(0), Data.Num(), (INT)vorbisInfo->rate);   // MMOpenAL: EqualizeSounds
+			alBufferData(buffer, format, &Data(0), Data.Num(), OggRate);
+			MMNoteLoudness(buffer, format, &Data(0), Data.Num(), (INT)OggRate);   // MMOpenAL: EqualizeSounds
 			if ((error = alGetError()) != AL_NO_ERROR)
 			{
 				GWarn->Logf(TEXT("ALAudio: OGG sound %ls alBufferData failed %ls"), *FObjectFullName(Sound), appFromAnsi(alGetString(error)));
@@ -2666,7 +2784,7 @@ UBOOL UALAudioSubsystem::Exec(const TCHAR* Cmd, FOutputDevice& Ar)
 			else
 			{
 				Ar.Logf(TEXT("ALAudio: Changing music order to %i."), order);
-				xmp_set_position(MusicHandle->xmpcontext, order);
+				PostMusicCommand(MusicHandle, MUSICCMD_Order, order);
 			}
 		}
 		return 1;
@@ -2688,18 +2806,10 @@ UBOOL UALAudioSubsystem::Exec(const TCHAR* Cmd, FOutputDevice& Ar)
 		MusicHandle = (ALAudioMusicHandle*)Music->Handle;
 
 		INT Result = 0;
-		if (MusicHandle->IsOgg)
-		{
+		if (MusicHandle->IsPlaying)
+			Result = FPlatformAtomics::AtomicRead(&MusicHandle->PlayTimeMs) / 1000; // the buffering thread owns the decoder
+		else if (MusicHandle->IsOgg)
 			Result = ov_time_tell(MusicHandle->OggStream);
-		}
-		else
-		{
-			if (MusicHandle->IsPlaying)
-			{
-				xmp_get_frame_info(MusicHandle->xmpcontext, &xmpfi);
-				Result = xmpfi.time / 1000;
-			}
-		}
 		Ar.Logf(TEXT("%i"), Result);
 		return 1;
 	}
@@ -2714,15 +2824,8 @@ UBOOL UALAudioSubsystem::Exec(const TCHAR* Cmd, FOutputDevice& Ar)
 				return 1;
 		}
 		MusicHandle = (ALAudioMusicHandle*)Song->Handle;
-		if (MusicHandle->IsOgg)
-		{
-			ov_time_seek(MusicHandle->OggStream, order);
-		}
-		else
-		{
-			INT Result = order * 1000;
-			xmp_seek_time(MusicHandle->xmpcontext, Result);
-		}
+		// Applied by the decoder owner: the buffering thread, or StartMusic if not playing yet.
+		PostMusicCommand(MusicHandle, MUSICCMD_Seek, Max(order, 0));
 		Ar.Logf(TEXT("ALAudio: SetMusicOffset to %i."), order);
 		return 1;
 	}
@@ -2783,7 +2886,7 @@ UBOOL UALAudioSubsystem::Exec(const TCHAR* Cmd, FOutputDevice& Ar)
 			if (!Music || !Music->Handle)
 				return 1;
 		}
-		MusicHandle = (ALAudioMusicHandle*)Song->Handle;
+		MusicHandle = (ALAudioMusicHandle*)Music->Handle;
 
 		if (MusicHandle->IsOgg)
 		{
@@ -2895,14 +2998,16 @@ UBOOL UALAudioSubsystem::Exec(const TCHAR* Cmd, FOutputDevice& Ar)
 		}
 		MusicHandle = (ALAudioMusicHandle*)Music->Handle;
 
-		if (MusicHandle->IsPlaying)
+		if (MusicHandle->IsPlaying && !MusicHandle->IsOgg)
 		{
 			AudioLog(TEXT("Restarting %s"), *MusicHandle->MusicTitle);
-			xmp_restart_module(MusicHandle->xmpcontext);
+			PostMusicCommand(MusicHandle, MUSICCMD_Restart, 0);
 		}
 		else
 		{
 			AudioLog(TEXT("Starting %s"), *MusicHandle->MusicTitle);
+			if (MusicHandle->IsPlaying)
+				StopMusic(Music); // OGG has no xmp context to restart; the transition below starts it from the top
 			check(Viewport);
 			check(Viewport->Actor); // Put these check up front all Viewport->Actor usage. --han
 			Viewport->Actor->Song = Music;
@@ -2938,7 +3043,7 @@ UBOOL UALAudioSubsystem::Exec(const TCHAR* Cmd, FOutputDevice& Ar)
 	// HAN: Out of OpenGLDrv.
 	if (ParseCommand(&Str, TEXT("AudioBuild")))
 	{
-		Ar.Logf(TEXT("ALAudio built: %s"), appFromAnsi(__DATE__ " " __TIME__));
+		Ar.Logf(TEXT("ALAudio built: %s"), TEXT(__DATE__) TEXT(" ") TEXT(__TIME__));
 		return 1;
 	}
 	// Command out of X-Com: Enforcer, but there is no reason to not always include it.
@@ -3247,10 +3352,10 @@ UBOOL UALAudioSubsystem::PlaySound(AActor* Actor, INT Id, USound* Sound, FVector
 	Playing.Id = Id;
 	Playing.Volume = Volume;
 	Playing.SoundFlags = SoundFlags;
-	Playing.PriorityMultiplier = PriorityMultiplier;
 
 	// Modify state with necessary API calls.
 	Playing.Init();
+	Playing.PriorityMultiplier = PriorityMultiplier; // after Init(), which resets it
 	Playing.SetRadius(Radius);
 	Playing.SetPitch(Pitch);
 	Playing.SetDopplerFactor(1.0);
@@ -3350,8 +3455,8 @@ UBOOL UALAudioSubsystem::QueryEffects(FEFXEffects& Effects, AZoneInfo* Zone, AAc
 	if (Parms.Effects.bUserDefined)
 	{
 		Parms.Effects.AirAbsorptionGainHF = Clamp(Parms.Effects.AirAbsorptionGainHF, 0.892f, 1.f);
-		Parms.Effects.DecayHFRatio = Clamp(Parms.Effects.DecayHFRatio, 0.1f, 20.f);
-		Parms.Effects.DecayLFRatio = Clamp(Parms.Effects.DecayLFRatio, 0.1f, 20.f);
+		Parms.Effects.DecayHFRatio = Clamp(Parms.Effects.DecayHFRatio, 0.1f, 2.f);
+		Parms.Effects.DecayLFRatio = Clamp(Parms.Effects.DecayLFRatio, 0.1f, 2.f);
 		Parms.Effects.DecayTime = Clamp(Parms.Effects.DecayTime, 0.1f, 20.f);
 		Parms.Effects.Density = Clamp(Parms.Effects.Density, 0.f, 1.f);
 		Parms.Effects.Diffusion = Clamp(Parms.Effects.Diffusion, 0.f, 1.f);
@@ -3423,9 +3528,11 @@ void UALAudioSubsystem::Update( ELevelTick TickType, FLOAT DeltaTime, FPointRegi
 	LONG Counter = DeviceChangeCounter.GetValue();
 	if (bMMOpenLoopback)
 		LastDeviceChangeCounter = Counter;
-	if(!connected || LastDeviceChangeCounter != Counter)
+	// A default device change reopens at once; a lost device is retried once per second.
+	if (LastDeviceChangeCounter != Counter || (!connected && appSecondsAudio() - LastReopenTime >= 1.0))
 	{
 		LastDeviceChangeCounter = Counter;
+		LastReopenTime = appSecondsAudio();
 
 #ifdef ALC_SOFT_reopen_device
 		if (alcIsExtensionPresent(Device, "ALC_SOFT_reopen_device") != ALC_TRUE)
@@ -3449,20 +3556,27 @@ void UALAudioSubsystem::Update( ELevelTick TickType, FLOAT DeltaTime, FPointRegi
 				if (Reopen != ALC_TRUE)
 					Reopen = alcReopenDeviceSOFT(Device, nullptr, AttrList);
 				if (Reopen != ALC_TRUE)
-					GWarn->Logf(TEXT("ALAudio: reopen error: %s"), appFromAnsi(alGetString(alcGetError(Device))));
+				{
+					// Logged once per outage, not on every retry.
+					if (!ReopenFailed)
+						GWarn->Logf(TEXT("ALAudio: reopen error: %s"), appFromAnsi(alcGetString(Device, alcGetError(Device))));
+					ReopenFailed = TRUE;
+				}
 				else
 				{
+					ReopenFailed = FALSE;
 					/*LPALCRESETDEVICESOFT alcResetDeviceSOFT = (LPALCRESETDEVICESOFT)alcGetProcAddress(Device, "alcResetDeviceSOFT");
 					if (!alcResetDeviceSOFT)
 						GWarn->Logf(TEXT("ALAudio: alcResetDeviceSOFT is NULL"));
 					else if (alcResetDeviceSOFT(Device, AttrList) != ALC_TRUE)
-						GWarn->Logf(TEXT("ALAudio: reset (after reopen) error: %s"), appFromAnsi(alGetString(alcGetError(Device))));
+						GWarn->Logf(TEXT("ALAudio: reset (after reopen) error: %s"), appFromAnsi(alcGetString(Device, alcGetError(Device))));
 					else*/
 					{
 						AudioLog(NAME_Init, TEXT("ALAudio: We are using OpenAL device:  %s (%s)"), *FString(alcGetStringSafe(Device, ALC_DEVICE_SPECIFIER), STRENCODING_UTF8), *FString(alcGetStringSafe(Device, ALC_ALL_DEVICES_SPECIFIER), STRENCODING_UTF8));
 
-						// restart music if any
-						if (Viewport->Actor->Song)
+						// restart music only if it should be playing and the device change stopped it
+						if (UseDigitalMusic && Viewport->Actor->Song && Viewport->Actor->SongSection != 255
+							&& (!Viewport->Actor->Song->Handle || !sourceIsPlaying(((ALAudioMusicHandle*)Viewport->Actor->Song->Handle)->musicsource)))
 						{
 							if (Viewport->Actor->Song->Handle)
 								StopMusic(Viewport->Actor->Song);
@@ -3635,34 +3749,44 @@ void UALAudioSubsystem::Update( ELevelTick TickType, FLOAT DeltaTime, FPointRegi
 						TransitionStartTime = MMAudioSeconds(); //Update TransitionTime for FadeIn
 				}
 			}
-			if (MTo && MTo->Handle)
+			// A new section of the playing song is a real transition; the same song and section is not.
+			ALAudioMusicHandle* ToHandle = (MTo && MTo->Handle) ? (ALAudioMusicHandle*)MTo->Handle : NULL;
+			UBOOL NewSection = ToHandle && ToHandle->IsPlaying && !ToHandle->IsOgg && ToHandle->SongSection != Viewport->Actor->SongSection;
+			UBOOL MToWaits = CrossFading
+				? !((MusicFadeInTime > 0.f) && (MMAudioSeconds() - TransitionStartTime) >= (MusicFadeOutTime - MusicFadeInTime)) // don't start crossfading yet
+				: (MFrom && MFrom->Handle && ((ALAudioMusicHandle*)MFrom->Handle)->IsPlaying && (MFrom != MTo || NewSection)); // not finished fading out
+			if (ToHandle && !MToWaits)
 			{
-				ALAudioMusicHandle *MusicHandle = (ALAudioMusicHandle*)MTo->Handle;
+				ALAudioMusicHandle *MusicHandle = ToHandle;
 				ALfloat MToVol = 0.f;
 
 				//debugf(TEXT("MTo %s CrossFading %i"),MTo->GetName(),CrossFading);
 
-				if (MFrom && !CrossFading && ((TransitionStartTime - MMAudioSeconds()) > 0.01f))
+				if (NewSection)
 				{
-					//debugf(TEXT("Not finished fading out..."));
-					return; // not finished fading out
+					// Restart at the new section rather than seek under the old section's queued buffers.
+					if (MFrom == MTo)
+						MFrom = NULL;
+					StopMusic(MTo);
+					RegisterMusic(MTo);
+					MusicHandle = (ALAudioMusicHandle*)MTo->Handle;
 				}
-				else if (CrossFading && !((MusicFadeInTime > 0.f) && (MMAudioSeconds() - TransitionStartTime) >= (MusicFadeOutTime - MusicFadeInTime)))
+				if (!MusicHandle || !MusicHandle->IsPlaying)
 				{
-					//debugf(TEXT("Don't start Crossfading yet..."));
-					return; // don't start yet.
-				}
-
-				if (!MusicHandle->IsPlaying)
-				{
-					MusicHandle->SongSection = Viewport->Actor->SongSection;
-					if (!StartMusic(MusicHandle))
+					if (MusicHandle)
+						MusicHandle->SongSection = Viewport->Actor->SongSection;
+					if (!MusicHandle || !StartMusic(MusicHandle))
 					{
-						//fatal!
+						//fatal! MusicHandle may be freed; stop all music like the "nothing to play" cleanup.
 						GWarn->Logf(TEXT("ALAudio: Unable to start music %s"), MTo->GetName());
+						for (TObjectIterator<UMusic> MusicIt; MusicIt; ++MusicIt)
+							if (MusicIt->Handle)
+								StopMusic(*MusicIt);
+						MFrom = NULL;
 						MTo = NULL;
 						CrossFading = FALSE;
 						Transiting = FALSE;
+						return;
 					}
 					if (MusicFadeInTime>0)
 					{
@@ -3695,6 +3819,7 @@ void UALAudioSubsystem::Update( ELevelTick TickType, FLOAT DeltaTime, FPointRegi
 
 					MToVol = Clamp(MToVol, 0.f, (GIsEditor ? 1.f : FMusicVolume));
 					//debugf(TEXT("MTo %s MToVol %f MusicFadeInTime %f MMAudioSeconds() %f, TransitionStartTime %f"),MTo->GetName(),MToVol,MusicFadeInTime,MMAudioSeconds(),TransitionStartTime);
+					alSourcef(MusicHandle->musicsource, AL_GAIN, MToVol);
 
 					//debugf(TEXT("New Volume: %f"),MToVol);
 					if (MToVol == (GIsEditor ? 1.f : FMusicVolume))
@@ -3742,13 +3867,13 @@ void UALAudioSubsystem::Update( ELevelTick TickType, FLOAT DeltaTime, FPointRegi
 		else if (Viewport->Actor->Song && Viewport->Actor->Song->Handle)
 		{
 			ALAudioMusicHandle *MusicHandle = (ALAudioMusicHandle*)Viewport->Actor->Song->Handle;
-			if (MusicHandle)
+			if (MusicHandle && MusicHandle->BufferError != AL_NO_ERROR)
 			{
-				if (MusicHandle->BufferError != AL_NO_ERROR)
-				{
-					GWarn->Logf(TEXT("ALAudio: Musicbuffer error: %s"), appFromAnsi(alGetString(MusicHandle->BufferError))); // catch error here since can't print out from bufferthread directly.
-					StopMusic(Viewport->Actor->Song);
-				}
+				GWarn->Logf(TEXT("ALAudio: Musicbuffer error: %s"), appFromAnsi(alGetString(MusicHandle->BufferError))); // catch error here since can't print out from bufferthread directly.
+				StopMusic(Viewport->Actor->Song); // frees MusicHandle
+			}
+			else if (MusicHandle)
+			{
 				alSourcef(MusicHandle->musicsource, AL_GAIN, (GIsEditor ? 1.f : FMusicVolume));
 
 				// Stereo Angle
@@ -3759,13 +3884,15 @@ void UALAudioSubsystem::Update( ELevelTick TickType, FLOAT DeltaTime, FPointRegi
 
 				if (MusicHandle->IsPlaying && !MusicHandle->IsOgg)
 				{
-					xmp_set_player(MusicHandle->xmpcontext, XMP_PLAYER_MIX, MusicStereoMix); //update stereo mix
+					// The buffering thread owns the decoder; changes go through its command ring.
+					if (MusicHandle->PostedStereoMix != MusicStereoMix && PostMusicCommand(MusicHandle, MUSICCMD_StereoMix, MusicStereoMix)) //update stereo mix
+						MusicHandle->PostedStereoMix = MusicStereoMix;
 
 					if ((MusicHandle->SongSection != Viewport->Actor->SongSection) && (Viewport->Actor->Transition == MTRAN_None)) // update subtrack switching if done without transition.
 					{
 						AudioLog(NAME_DevMusic, TEXT("ALAudio: Switching to SongSection %i"), Viewport->Actor->SongSection);
 						MusicHandle->SongSection = Viewport->Actor->SongSection;
-						xmp_set_position(MusicHandle->xmpcontext, MusicHandle->SongSection);
+						PostMusicCommand(MusicHandle, MUSICCMD_Order, MusicHandle->SongSection);
 					}
 
 				}
@@ -3845,7 +3972,8 @@ void UALAudioSubsystem::Update( ELevelTick TickType, FLOAT DeltaTime, FPointRegi
 			TransitionStartTime = MMAudioSeconds();
 			Viewport->Actor->Transition = MTRAN_None;
 		}
-		if (MTo != Viewport->Actor->Song && Viewport->Actor->SongSection != 255)
+		// A running transition keeps its target; a song set during it gets its own transition right after.
+		if (MTo != Viewport->Actor->Song && Viewport->Actor->SongSection != 255 && (!Transiting || !MTo))
 		{
 			MTo = Viewport->Actor->Song;
 			//debugf(TEXT("Viewport->Actor->SongSection!=255"));
@@ -4409,7 +4537,7 @@ UBOOL UALAudioSubsystem::StopSound(AActor* Actor, USound *Sound) // Rune Classic
 {
 	guard(UALAudioSubsystem::StopSound);
 	check(ARRAY_COUNT(PlayingSounds) >= EffectsChannels); // More sanity checks. --han
-	debugf(NAME_DevAudio, TEXT("StopSound(Actor=%s,Sound=%)"), Actor->GetName(), Sound->GetName());
+	debugf(NAME_DevAudio, TEXT("StopSound(Actor=%s,Sound=%s)"), *FObjectName(Actor), *FObjectName(Sound));
 
 	INT Count = 0;
 	for (INT i = 0; i<EffectsChannels; i++)
@@ -4448,7 +4576,7 @@ void UALAudioSubsystem::StopSoundId(INT Id) // DeusEx, Rune and Undying, NOT Run
 UBOOL UALAudioSubsystem::SoundIdActive(INT Id) // Undying.
 {
 	guard(UALAudioSubsystem::SoundIdActive);
-	check(sizeof(PlayingSounds) <= EffectsChannels); // More sanity checks. --han
+	check(ARRAY_COUNT(PlayingSounds) >= EffectsChannels); // More sanity checks. --han
 
 	for (INT i = 0; i<EffectsChannels; i++)
 #if defined(UNDYING) // Undying ignores force play flag.

@@ -49,24 +49,31 @@ class BM_Kit extends UWindowDialogClientWindow;
 // Put), and how far a typed number may go.
 const NoDefault = -99999.0;
 const Room = 20;                // kept free on the right: the scroll bar (12) and a gap before it
-const MaxSliderW = 280;
-const PickWide = 140;           // a list's width, unless it has one of its own (PickW)         // a slider grows with the window up to this
-var BM_Slider RowSlider[24];
-var BM_Edit RowBox[24];
-var UWindowLabelControl RowLabel[24];
-var int RowId[24];
-var float RowLo[24], RowHi[24];
-var int RowWhole[24];           // 1: the row's number is a whole one, and shown as one; 3 or 4: it has that many decimals, not two
-var byte RowHidden[24];         // 1: left out of its line (ShowRow)
-var byte RowNoSlider[24];       // 1: the row is its number box alone
-var float RowBoxW[24];          // its number box's width
+const MaxSliderW = 280;         // a slider grows with the window up to this
+const ResetGap = 20;            // more room above the reset buttons, apart from those of every day
+// (a page with little room - BM_ShaderOptions - has these smaller)
+var float PickMost;             // a list's width, unless it has one of its own (PickW)
+var float PickLess;             // what a list leaves free behind it
+var float LabelLeast;           // where the column of controls starts at the least
+var float LabelNeed;            // ... and at the least for names this does not know of
+var bool bBrief;                // the help does not say what a right-click on a slider does
+var BM_Slider RowSlider[96];
+var BM_Edit RowBox[96];
+var UWindowLabelControl RowLabel[96];
+var int RowId[96];
+var float RowLo[96], RowHi[96];
+var int RowWhole[96];           // 1: the row's number is a whole one, and shown as one; 3 or 4: it has that many decimals, not two
+var byte RowHidden[96];         // 1: left out of its line (ShowRow)
+var byte RowNoSlider[96];       // 1: the row is its number box alone
+var float RowBoxW[96];          // its number box's width
+var float RowBy[96];            // what its spinner steps by (0: worked out, see RowStep)
 var int NumRows;
 
 // A list to pick one of a few words from, and which setting it is.
-var UWindowComboControl Pick[16];
-var UWindowLabelControl PickLabel[16];
-var float PickW[16];            // the list's width when set (0: as wide as the tab lets it, or 140 with more after it)
-var int PickId[16];
+var UWindowComboControl Pick[64];
+var UWindowLabelControl PickLabel[64];
+var float PickW[64];            // the list's width when set (0: as wide as the tab lets it, or 140 with more after it)
+var int PickId[64];
 var int NumPicks;
 
 // The order the rows, lists, check boxes and headings were added in, and
@@ -75,32 +82,33 @@ const EntRow = 1;
 const EntPick = 2;
 const EntCheck = 3;
 const EntHead = 4;
-var byte EntKind[64];
-var byte EntIdx[64];
-var int EntLine[64];
+var byte EntKind[256];
+var byte EntIdx[256];
+var int EntLine[256];
 var int NumEnts, NumLines;
-var float CheckMinW[16];        // a check box's room on its line, at least (see CheckColumn)
+var float CheckMinW[64];        // a check box's room on its line, at least (see CheckColumn)
 var bool bSameLine;             // the next control goes on the line of the one before it
 var float LastY;                // where the line of the control added last is
 var float LabelX;               // where the column of controls starts (after the longest name)
 
-var UWindowLabelControl Head[12];
+var UWindowLabelControl Head[64];
 var int NumHeads;
-var UWindowCheckbox Check[16];
+var UWindowCheckbox Check[64];
 var int NumChecks;
 var UWindowLabelControl Note;   // a line of plain text, for what the window has to say
 
-// The keybind rows (up to two on a tab). KeyFx, KeyLabel and KeyButton are
-// the row being set (SelectKey): the one clicked last.
+// The keybind rows. KeyFx, KeyLabel and KeyButton are the row being set
+// (SelectKey): the one clicked last. One without a label is a field alone, which
+// its tab puts in its place (AddKeyField).
 const KeyFieldW = 130;
 var int NumKeyRows;
-var int RowKeyFx[2];            // which command each row binds (see BM_Keys.Cmd)
-var UWindowLabelControl RowKeyLabel[2];
-var BM_KeyField RowKeyButton[2];
-var float RowKeyLeft[2];        // where each row starts
+var int RowKeyFx[52];           // which command each row binds (see BM_Keys.Cmd)
+var UWindowLabelControl RowKeyLabel[52];
+var BM_KeyField RowKeyButton[52];
+var float RowKeyLeft[52];       // where each row starts
 var float KeyX;                 // where the keybind fields start (BeforePaint)
-var string RowKeyText[2];       // the keys bound now, as the game says
-var int RowKeyWait[2];          // frames until they are asked for again (they can be changed elsewhere; 0: now)
+var string RowKeyText[52];      // the keys bound now, as the game says
+var int RowKeyWait[52];         // frames until they are asked for again (they can be changed elsewhere; 0: now)
 var int CurKey;
 var int KeyFx;                  // the row being set: its command; -1: no keybind on this tab
 var UWindowLabelControl KeyLabel;
@@ -115,13 +123,15 @@ var string KeyNames[256];       // key number -> name, as the game names them
 var bool bKeyNames;
 
 // The buttons (AddButton), and Reset to Defaults among them: it asks first,
-// and on Yes the tab's Act gets its click (DefaultsBtn). Beside it, Reset
-// All Settings (AllBtn) does the same for every tab (BM_Window.ResetAll).
-var UWindowSmallButton Buttons[8];
+// and on Yes the tab's Act gets its click (DefaultsBtn). Beside it, on the tab
+// that has bAllHere, Reset All Settings (AllBtn) does the same for every tab
+// (BM_Window.ResetAll).
+var UWindowSmallButton Buttons[64];
 var int NumButtons;
 var UWindowSmallButton DefaultsBtn;
 var UWindowMessageBox DefaultsBox;
 var UWindowSmallButton AllBtn;
+var bool bAllHere;
 var UWindowMessageBox AllBox;
 var string TabName;             // the tab's name on its tab, for the button and the question
 var bool bAllOff;
@@ -134,6 +144,9 @@ var bool bChildrenOff;          // LockChildren locked the tab's own controls la
 // restarts with RELAUNCH and asks which driver to use.
 var UWindowMessageBox DriverBox;
 var string DriverSwitch;        // what RELAUNCH is given: -changevideo or -changesound
+
+var string Said;                // what a button had to say, in the window's status bar for a while (Tell)
+var int SaidFrames;
 
 var float NextY;                // where the next control goes while the window is built
 var bool bBuilt;
@@ -166,7 +179,7 @@ function UWindowLabelControl AddHead(string T)
 	L.SetText(T);
 	L.bAcceptsFocus = False;
 	NumLines++;
-	if (NumHeads < 12)
+	if (NumHeads < ArrayCount(Head))
 	{
 		AddEnt(EntHead, NumHeads);
 		Head[NumHeads] = L;
@@ -205,7 +218,7 @@ function float PlaceY(float H)
 
 function AddEnt(byte Kind, int Idx)
 {
-	if (NumEnts >= 64)
+	if (NumEnts >= ArrayCount(EntKind))
 		return;
 	EntKind[NumEnts] = Kind;
 	EntIdx[NumEnts] = Idx;
@@ -275,7 +288,7 @@ function UWindowCheckbox AddCheck(string T, string Help)
 	B.SetHelpText(Help);
 	B.Align = TA_Right;
 	B.bAcceptsFocus = False;   // a click still ticks it; keys go to the tab (see StartListening)
-	if (NumChecks < 16)
+	if (NumChecks < ArrayCount(Check))
 	{
 		AddEnt(EntCheck, NumChecks);
 		Check[NumChecks] = B;
@@ -306,11 +319,11 @@ function AddRow(int Id, string T, float SliderLo, float SliderHi, float Lo, floa
 	local BM_Edit E;
 	local float Y;
 
-	if (NumRows >= 24)
+	if (NumRows >= ArrayCount(RowSlider))
 		return;
 	if (RowDefault(Id) != NoDefault)
 	{
-		if (bNoSlider)
+		if (bNoSlider || bBrief)
 			Help = Help @ "Default:" @ NumText(RowDefault(Id)) $ ".";
 		else
 			Help = Help @ "Default:" @ NumText(RowDefault(Id)) $ ". Right-click the slider for it.";
@@ -356,6 +369,19 @@ function SetBoxWidth(int Id, float W)
 			RowBoxW[i] = W;
 }
 
+// Row Id goes by steps of V, on its slider and its spinner.
+function SetStep(int Id, float V)
+{
+	local int i;
+
+	for (i = 0; i < NumRows; i++)
+		if (RowId[i] == Id)
+		{
+			RowBy[i] = V;
+			RowSlider[i].Quantum = V;
+		}
+}
+
 // Row Id's number: whole (1), or with 3 or 4 decimals.
 function SetWhole(int Id, int N)
 {
@@ -373,7 +399,7 @@ function AddPick(int Id, string T, string Words, string Help)
 	local int i;
 	local float Y;
 
-	if (NumPicks >= 16)
+	if (NumPicks >= ArrayCount(Pick))
 		return;
 	if (PickDefault(Id) >= 0 && Word(Words, PickDefault(Id)) != "")
 		Help = Help @ "Default:" @ Word(Words, PickDefault(Id)) $ ".";
@@ -416,7 +442,7 @@ function AddKeyRow(int Fx, string Help, optional string Caption, optional float 
 {
 	local int i;
 
-	if (NumKeyRows >= 2)
+	if (NumKeyRows >= ArrayCount(RowKeyFx))
 		return;
 	if (Caption == "")
 		Caption = "Toggle Keybind";
@@ -430,17 +456,41 @@ function AddKeyRow(int Fx, string Help, optional string Caption, optional float 
 	RowKeyLabel[i].SetText(Caption);
 	RowKeyLabel[i].SetHelpText(Help);
 	RowKeyLabel[i].bAcceptsFocus = False;
-	RowKeyButton[i] = BM_KeyField(CreateControl(class'BM_KeyField', Left + 92, NextY, KeyFieldW, 16));
-	RowKeyButton[i].SetText("-");
+	MakeKeyField(i, Left + 92, Help);
+	NextY += 22;
+}
+
+// A keybind field alone, for the tab to put in its place. Its number, or -1.
+function int AddKeyField(int Fx, string Help)
+{
+	local int i;
+
+	if (NumKeyRows >= ArrayCount(RowKeyFx))
+		return -1;
+	i = NumKeyRows++;
+	RowKeyFx[i] = Fx;
+	MakeKeyField(i, 0, Help);
+	return i;
+}
+
+function MakeKeyField(int i, float Left, string Help)
+{
+	RowKeyButton[i] = BM_KeyField(CreateControl(class'BM_KeyField', Left, NextY, KeyFieldW, 16));
+	RowKeyButton[i].SetText(RowKeyButton[i].Empty);
 	if (Right(Help, 1) == ".")
 		Help = Left(Help, Len(Help) - 1);
-	RowKeyButton[i].SetHelpText(Help $ ". Escape = cancel, Backspace = unbind, Shift+click = add another key.");
+	RowKeyButton[i].SetHelpText(Help $ " Escape = cancel, Backspace = unbind, Shift+click = add a key.");
 	// The tab takes the key pressed, not the field (see the top of this file).
 	RowKeyButton[i].bAcceptsFocus = False;
 	SelectKey(i);
 	SetAcceptsFocus();
 	SetAcceptsHotKeys(True);   // for Shift - see bShiftHeld
-	NextY += 22;
+}
+
+// The keys row i has, as the game says.
+function string KeysOf(int i)
+{
+	return class'BM_Keys'.static.KeysFor(GetPlayerOwner(), class'BM_Keys'.static.Cmd(RowKeyFx[i]));
 }
 
 // Row i becomes the one KeyFx, KeyButton... stand for.
@@ -450,6 +500,25 @@ function SelectKey(int i)
 	KeyFx = RowKeyFx[i];
 	KeyLabel = RowKeyLabel[i];
 	KeyButton = RowKeyButton[i];
+}
+
+// Clear Keybind on a field's menu (BM_KeyMenu): every key its command has
+// unbound, as Backspace does while the field listens.
+function ClearKeys(BM_KeyField F)
+{
+	local int i;
+
+	if (GetPlayerOwner() == None)
+		return;
+	for (i = 0; i < NumKeyRows; i++)
+		if (RowKeyButton[i] == F)
+		{
+			if (bListening)
+				StopListening();
+			class'BM_Keys'.static.UnbindAll(GetPlayerOwner(), class'BM_Keys'.static.Cmd(RowKeyFx[i]));
+			KeysChanged();
+			return;
+		}
 }
 
 // The keys are asked of the game again, on every row.
@@ -465,6 +534,8 @@ function UWindowSmallButton AddButton(string T, string Help)
 {
 	local UWindowSmallButton B;
 
+	if (T == "Reset to Defaults")
+		NextY += ResetGap;
 	B = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 8, NextY, 96, 16));
 	B.SetText(T);
 	B.SetFont(F_Normal);
@@ -476,13 +547,16 @@ function UWindowSmallButton AddButton(string T, string Help)
 		B.SetText("Reset");
 		DefaultsBtn = B;
 		// (not one of Buttons: it stays usable on a locked tab)
-		AllBtn = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 128, NextY, 112, 16));
-		AllBtn.SetText("Reset All Settings");
-		AllBtn.SetFont(F_Normal);
-		AllBtn.SetHelpText("Reset to default settings on every single tab.");
-		AllBtn.bAcceptsFocus = False;
+		if (bAllHere)
+		{
+			AllBtn = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 128, NextY, 112, 16));
+			AllBtn.SetText("Reset All Settings");
+			AllBtn.SetFont(F_Normal);
+			AllBtn.SetHelpText("Reset to default settings on every single tab.");
+			AllBtn.bAcceptsFocus = False;
+		}
 	}
-	if (NumButtons < 8)
+	if (NumButtons < ArrayCount(Buttons))
 		Buttons[NumButtons++] = B;
 	NextY += 22;
 	return B;
@@ -500,15 +574,48 @@ function NameReset(Canvas C)
 	P = UWindowPageWindow(GetParent(class'UWindowPageWindow'));
 	if (P == None || P.OwnerTab == None)
 		return;
-	TabName = P.OwnerTab.Caption;
+	TabName = class'BM_PageControl'.static.Bare(P.OwnerTab.Caption);
 	DefaultsBtn.SetText("Reset" @ TabName);
 	C.Font = Root.Fonts[F_Normal];
 	TextSize(C, DefaultsBtn.Text, W, H);
 	DefaultsBtn.WinWidth = FMax(96, W + 20);
+	if (AllBtn == None)
+		return;
 	TextSize(C, AllBtn.Text, W, H);
 	AllBtn.WinWidth = FMax(96, W + 20);
 	AllBtn.WinLeft = DefaultsBtn.WinLeft + DefaultsBtn.WinWidth + 8;
 	AllBtn.WinTop = DefaultsBtn.WinTop;
+}
+
+// Something a button has to say, in the status bar for a while, in place of the help.
+function Tell(string S)
+{
+	Said = S;
+	SaidFrames = 240;
+	ToolTip(S);
+}
+
+// The tab locked while no demo plays.
+function LockNoDemo(string Who)
+{
+	bAllOff = NoDemo();
+	OffWhy = "";
+	if (bAllOff)
+		OffWhy = Who @ "works only while a demo plays.";
+	bOffVideo = false;
+	bOffAudio = false;
+}
+
+// The same for one that needs our renderer as well (bOurs).
+function LockDemoOnly(string Who, bool bOurs)
+{
+	if (bOurs)
+	{
+		LockNoDemo(Who);
+		return;
+	}
+	bAllOff = true;
+	LockFor(Who, false, true);
 }
 
 // The tab is complete: its height is what the scroll bar goes by.
@@ -659,12 +766,16 @@ function BeforePaint(Canvas C, float X, float Y)
 	KeyX = LabelX;
 	for (i = 0; i < NumKeyRows; i++)
 	{
+		if (RowKeyLabel[i] == None)
+			continue;
 		TextSize(C, RowKeyLabel[i].Text, TW, TH);
 		RowKeyLabel[i].WinWidth = TW + 4;
 		KeyX = FMax(KeyX, RowKeyLeft[i] + TW + 10);
 	}
 	for (i = 0; i < NumKeyRows; i++)
 	{
+		if (RowKeyLabel[i] == None)
+			continue;
 		RowKeyButton[i].WinLeft = KeyX;
 		RowKeyButton[i].WinWidth = KeyFieldW;
 	}
@@ -682,7 +793,7 @@ function LayOut(Canvas C, float FW)
 
 	R = 8 + FW;
 	// the column: after the longest name that starts a line
-	LabelX = 90;
+	LabelX = FMax(LabelLeast, LabelNeed);
 	Line = -1;
 	for (e = 0; e < NumEnts; e++)
 	{
@@ -775,7 +886,7 @@ function LayOut(Canvas C, float FW)
 			// every list as wide (PickW: one of its own)
 			W = PickW[i];
 			if (W <= 0)
-				W = FMin(PickWide, R - Cx);
+				W = FMin(PickMost, R - Cx - PickLess);
 			Pick[i].WinLeft = Cx;
 			Pick[i].WinWidth = W;
 			Pick[i].EditBoxWidth = W;
@@ -873,6 +984,8 @@ function Sync()
 		LockChildren(false);
 		bChildrenOff = false;
 	}
+	if (SaidFrames > 0 && --SaidFrames == 0)
+		ToolTip("");
 	SyncMore();
 	if (bAllOff)
 		LockEverything();
@@ -983,7 +1096,8 @@ function LockEverything()
 	for (i = 0; i < NumKeyRows; i++)
 	{
 		RowKeyButton[i].bDisabled = true;
-		RowKeyLabel[i].SetTextColor(Grey);
+		if (RowKeyLabel[i] != None)
+			RowKeyLabel[i].SetTextColor(Grey);
 	}
 	if (bListening)
 		StopListening();
@@ -997,6 +1111,8 @@ function float RowStep(int i)
 {
 	local float R;
 
+	if (RowBy[i] > 0)
+		return RowBy[i];
 	if (RowWhole[i] == 1)
 		return 1.0;
 	R = RowSlider[i].MaxValue - RowSlider[i].MinValue;
@@ -1078,12 +1194,14 @@ function Notify(UWindowDialogControl C, byte E)
 	// The help text of whatever the mouse is on, in the window's status bar.
 	if (E == DE_MouseMove || E == DE_MouseEnter)
 	{
-		ToolTip(C.HelpText);
+		if (SaidFrames <= 0)
+			ToolTip(C.HelpText);
 		return;
 	}
 	if (E == DE_MouseLeave)
 	{
-		ToolTip("");
+		if (SaidFrames <= 0)
+			ToolTip("");
 		return;
 	}
 	if (!bBuilt)
@@ -1212,6 +1330,8 @@ function string Shown(int i, float V)
 	local int N;
 	local string S;
 
+	if (RowWhole[i] == 1 && V < 0.0)
+		return string(int(V - 0.5));
 	if (RowWhole[i] == 1)
 		return string(int(V + 0.5));
 	if (RowWhole[i] == 3 && V >= 0.0)
@@ -1285,9 +1405,11 @@ function ShowKey(Canvas C)
 	for (i = 0; i < NumKeyRows; i++)
 	{
 		RowKeyWait[i]--;
+		if (!RowKeyButton[i].bWindowVisible)
+			continue;
 		if (RowKeyWait[i] <= 0)
 		{
-			RowKeyText[i] = class'BM_Keys'.static.KeysFor(GetPlayerOwner(), class'BM_Keys'.static.Cmd(RowKeyFx[i]));
+			RowKeyText[i] = KeysOf(i);
 			RowKeyWait[i] = 300;
 		}
 		if (bListening && i == CurKey)
@@ -1300,11 +1422,14 @@ function ShowKey(Canvas C)
 		else if (RowKeyText[i] != "")
 			S = RowKeyText[i];
 		else
-			S = "-";
+			S = RowKeyButton[i].Empty;
 		S = FitText(C, S, RowKeyButton[i].WinWidth - 10);
 		if (RowKeyButton[i].Text != S)
 			RowKeyButton[i].SetText(S);
 		RowKeyButton[i].bListen = bListening && i == CurKey;
+		RowKeyButton[i].bNone = RowKeyText[i] == "";
+		if (RowKeyLabel[i] == None)
+			continue;
 		if (bListening && i == CurKey)
 			RowKeyLabel[i].SetTextColor(Blue);
 		else if (!bAllOff)
@@ -1567,4 +1692,6 @@ function TakeKey()
 
 defaultproperties
 {
+	PickMost=140
+	LabelLeast=90
 }

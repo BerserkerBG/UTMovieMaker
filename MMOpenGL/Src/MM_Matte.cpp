@@ -41,26 +41,12 @@
 	Clean plate (MOVIECLEAN 1 GUN=0|1 DECALS=0|1): the frame as the game
 	draws it, without the first-person gun (GUN=1) and decals (DECALS=1).
 	UTMovieMaker leaves the other actors out itself, by their DrawType.
-
-	Shared with MMD3D11, whose scene shader takes the colour the same way;
-	its own are the matte layer's drawing and the clean plate's
-	(MMD3D11Passes.cpp, MMD3D11Layers.cpp).
 =============================================================================*/
 
-#ifdef MMD3D11
-#include "Precomp.h"
-#include "MMD3D11RenderDevice.h"
-#include "MMShared.h"
-#define MM_LOG TEXT("MMD3D11")
-#define MM_DEVICE UMMD3D11RenderDevice
-#define MM_LAYERS_OK 1
-#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
 #define MM_LOG TEXT("MMOpenGL")
-#define MM_DEVICE UOpenGLRenderDevice
 #define MM_LAYERS_OK (GetContextType() == CONTEXTTYPE_GL3)
-#endif
 
 UBOOL  GMMMatte = 0;            // MOVIEMATTE 1: the frames are drawn as the matte
 UBOOL  GMMMatteBgDrawing = 0;   // a draw into the matte behind the scenes is being made now (MM_Background.cpp, layer 0)
@@ -97,7 +83,7 @@ void MMMatteFrame(UViewport* Viewport)
 {
 	RuleActors.Empty();
 	RuleActorCodes.Empty();
-	if ( (!GMMMatte && !GMMBg[0].Now && !GMMBg[1].Now) || !Viewport || !Viewport->Actor || !Viewport->Actor->XLevel )
+	if ( (!GMMMatte && !GMMBg[0].Now) || !Viewport || !Viewport->Actor || !Viewport->Actor->XLevel )
 		return;
 	UObject* Outer = Viewport->Actor->XLevel->GetOuter();
 	for ( INT i = 0; i < RuleNames.Num(); i++ )
@@ -254,7 +240,7 @@ UBOOL MMMatteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 
 // Whether the draw about to be made goes into the background matte too
 // (and how: GMMMatteCol).
-UBOOL MM_DEVICE::MMMatteBgWant(INT Kind, DWORD PolyFlags)
+UBOOL UOpenGLRenderDevice::MMMatteBgWant(INT Kind, DWORD PolyFlags)
 {
 	// (the first-person gun even after the world: some views draw it after
 	// EndFlash; nothing else that comes after - the HUD - is in the matte)
@@ -288,7 +274,6 @@ UBOOL MM_DEVICE::MMMatteBgWant(INT Kind, DWORD PolyFlags)
 	return 1;
 }
 
-#ifndef MMD3D11
 
 // After MMMatteBgWant said yes: whether the draw comes out as one flat
 // colour in the layer (C): a colour or black in the white-on-black matte, a
@@ -330,4 +315,3 @@ void UOpenGLRenderDevice::MMMatteBgEnd()
 	MMBgUnbind();
 }
 
-#endif

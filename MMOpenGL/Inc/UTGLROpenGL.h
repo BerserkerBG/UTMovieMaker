@@ -518,7 +518,7 @@ class UOpenGLRenderDevice : public URenderDevice {
 	UBOOL OneXBlending;
 	INT MaxAnisotropy;
 	INT RefreshRate;
-	UBOOL AlwaysMipmap;
+	UBOOL GenerateMipmaps;
 	UBOOL UsePrecache;
 	UBOOL UseHDTextures;
 	UBOOL ForceNoSmooth;
@@ -567,7 +567,7 @@ class UOpenGLRenderDevice : public URenderDevice {
 	//Used to detect changes in settings
 	BITFIELD PL_DetailTextures;
 	UBOOL PL_ForceNoSmooth;
-	UBOOL PL_AlwaysMipmap;
+	UBOOL PL_GenerateMipmaps;
 	INT PL_MaxAnisotropy;
 	FLOAT PL_LODBias;
 	INT PL_DetailMax;
@@ -716,12 +716,6 @@ class UOpenGLRenderDevice : public URenderDevice {
 	INT   TexturesFollowGameSpeed;   // animated textures follow game speed outside takes too
 	FLOAT GradeExposure, GradeContrast, GradeSaturation, GradeVibrance, GradeTemperature, GradeTint;
 	FLOAT GradeFilterR, GradeFilterG, GradeFilterB;   // 0-255 each; 255,255,255 is none
-	INT   BloomOn, BloomBlend, Bloom2Blend, Bloom3Blend;   // a layer's blend: 0 screen, 1 add, 2 light
-	INT   BloomSource, Bloom2Source, Bloom3Source;         // what a layer glows from: 0 everything, 1 world, 2 meshes, 3 sprites
-	FLOAT BloomIntensity, BloomThreshold, BloomSoftness, BloomRadius, BloomAnamorphic, BloomRolloff, BloomTintR, BloomTintG, BloomTintB;
-	INT   Bloom1On, Bloom2On, Bloom3On;    // each glow layer on or off; the ones on are added together
-	FLOAT Bloom2Intensity, Bloom2Threshold, Bloom2Softness, Bloom2Radius, Bloom2Anamorphic, Bloom2TintR, Bloom2TintG, Bloom2TintB;
-	FLOAT Bloom3Intensity, Bloom3Threshold, Bloom3Softness, Bloom3Radius, Bloom3Anamorphic, Bloom3TintR, Bloom3TintG, Bloom3TintB;
 	FStringNoInit CapturePath;   // takes go to CapturePath\CaptureN
 	UBOOL SpriteNoStack;         // translucent sprites over each other do not add up (MM_Sprites.cpp)
 	UBOOL DXGIPresent;           // frames to the screen through a DXGI flip-model swap chain, Windows (MM_Present.cpp)
@@ -736,9 +730,6 @@ class UOpenGLRenderDevice : public URenderDevice {
 	INT   CaptureQueue;          // frames queued before MOVIESHOT blocks
 	INT   CaptureMinFreeMB;      // stop the take below this much free disk
 	FLOAT CaptureDepthRange;     // depth map: black at the camera, white at this distance (MOVIEDEPTHSET WHITE=NEAR turns it round)
-	INT   SkyOn;                 // the sky replaced by SkyImage (MM_Sky.cpp)
-	FStringNoInit SkyImage;      // a panorama (equirectangular): EXR, HDR, PNG, JPG, TGA, BMP, PSD, GIF, QOI
-	FLOAT SkyExposure, SkyContrast, SkySaturation, SkyRotation, SkyRolloff, SkyTintR, SkyTintG, SkyTintB;
 
 	bool  m_changedDisplayMode;  // SetRes changed the mode and must restore it
 	GLuint MMBgMain;
@@ -752,10 +743,14 @@ class UOpenGLRenderDevice : public URenderDevice {
 	void  MMLockFrame(BYTE* InHitData);
 	void  MMPauseMouseFrame();
 	void  MMSceneNodeBegin(FSceneNode* Frame);
+	enum { SKYTAG = 0x40 };              // the sky's pixels in the stencil, while it is adjusted
+	void  MMSkyFrame();
+	void  MMSkyDone();
 	UBOOL MMSkyWanted();
 	UBOOL MMSkyBefore(const FSceneNode* Frame);
 	void  MMSkyDraw(FSceneNode* Frame);
-	UBOOL MMSkyExec(const TCHAR* Cmd, FOutputDevice& Ar);
+	void  MMSkyAdjust();
+	void  MMSkyExit();
 	UBOOL MMNoteExec(const TCHAR* Cmd, FOutputDevice& Ar);
 	void  MMNoteDraw();
 	void  MMNoteFree();
@@ -768,7 +763,7 @@ class UOpenGLRenderDevice : public URenderDevice {
 
 	// Drawing one primitive into the frame and layers (MM_Draw.h).
 	template<class FDraw, class FCollect, class FQueue> void MMDrawWorld(bool bPath, FSceneNode* Frame, DWORD OrigFlags, DWORD& SurfFlags, FDraw Draw, FCollect Collect, FQueue Queue);
-	template<class FDraw, class FLines> void MMDrawMesh(bool bPath, const FTextureInfo& Info, DWORD PolyFlags, DWORD& SurfFlags, FDraw Draw, FLines Lines);
+	template<class FDraw, class FLines> void MMDrawMesh(bool bPath, DWORD PolyFlags, DWORD& SurfFlags, FDraw Draw, FLines Lines);
 	template<class FDraw, class FLines> void MMDrawMeshWire(bool bPath, INT Kind, INT Wire, FDraw& Draw, FLines& Lines);
 	template<class FDraw> void MMDrawSprite(bool bPath, DWORD PolyFlags, DWORD& SurfFlags, FDraw Draw);
 
@@ -787,25 +782,50 @@ class UOpenGLRenderDevice : public URenderDevice {
 
 	// Grade and bloom (MM_Grade.cpp, MM_Bloom.cpp).
 	void   MMGradeParams(FPlane& A, FPlane& B, FPlane& C);
-	UBOOL  MMBloomWanted();
 	void   MMSpriteBegin();
 	void   MMSpriteRoute(DWORD PolyFlags);
 	void   MMSpriteEnd();
 	void   MMBloomSpriteLayer(GLuint LayerTex, GLuint SumTex, INT W, INT H, GLuint Target);
-	void   MMBloomComposite(const GLuint* Glow, const INT* Blend);
-	void   MMBloomParams(FPlane& A);
-	GLuint MMBloomRun(GLuint SceneTex, INT W, INT H, INT Ly);
+	void   MMBloomComposite(const GLuint* Glow, const struct FMMBloom& B);
+	GLuint MMBloomRun(GLuint SceneTex, INT W, INT H, const struct FMMBloom& B, INT Ly);
 	GLuint MMBloomMasked(INT Kind, INT W, INT H);
 	void   MMBloomFrame();
 	UBOOL  MMXRayExec(const TCHAR* Cmd, FOutputDevice& Ar);
 	void   MMBloomTag(INT Kind);
+	void   MMTagSet();
+	void   MMTagSky(UBOOL bSky);
 	void   MMBloomTagEnd();
 	void   MMHudOnTop(INT Kind);
 	UBOOL  MMBloomTagPre(DWORD PolyFlags);
 	void   MMBloomTagBright(UBOOL bOn);
 	GLuint MMBloomShrink(GLuint SceneTex, INT W, INT H, INT N, INT K);
 	void   MMBloomExit();
-	void   MMBloomScene();
+	void   MMBloomScene(const struct FMMBloom& B);
+
+
+	// Dotted lines in the world (MM_Dots.cpp).
+	UBOOL  MMAsideExec(const TCHAR* Cmd, FOutputDevice& Ar);
+	void   MMAsideCopy(INT To);
+	void   MMAsideBegin();
+	void   MMAsideEnd();
+	UBOOL  MMAsideSprite(FSceneNode* Frame, UTexture* Of, FLOAT X, FLOAT Y, FLOAT XL, FLOAT YL, FLOAT U, FLOAT V, FLOAT UL, FLOAT VL, FLOAT Z, const FPlane& Color, const FPlane& Fog, DWORD PolyFlags);
+	void   MMAsideWorld();
+	void   MMAsideShow();
+	void   MMWindowsBegin(UBOOL All);
+	void   MMWindowsEnd();
+	void   MMAsideExit();
+	UBOOL  MMDotsAny();
+	UBOOL  MMDotsExec(const TCHAR* Cmd, FOutputDevice& Ar);
+	void   MMDotsNode(FSceneNode* Frame);
+	void   MMDotsDraw();
+	void   MMDotsExit();
+
+	// Custom shaders, in demos only (MM_Shaders.cpp).
+	UBOOL  MMShadersExec(const TCHAR* Cmd, FOutputDevice& Ar);
+	void   MMShadersFrame();
+	void   MMShadersNode(FSceneNode* Frame);
+	void   MMShadersRun(INT At);
+	void   MMShadersExit();
 
 	// Capture and depth (MM_Capture.cpp).
 	void  MMCaptureFrame();
@@ -820,8 +840,8 @@ class UOpenGLRenderDevice : public URenderDevice {
 	void  MMCaptureBg();
 	void  MMCaptureDepthCommit();
 	void  MMCaptureDepthSave(INT FrameNo);
-	UBOOL MMCaptureAccum(const TCHAR* Pass, FString& Error, FLOAT Weight = 1.0f, UBOOL bMatte = 0, UBOOL bNoSave = 0, UBOOL bWire = 0);
-	UBOOL MMCaptureShot(const TCHAR* Pass, INT FrameNo, FString& Error, UBOOL bDepth = 0, FLOAT Weight = 1.0f, UBOOL bMatte = 0, UBOOL bNoSave = 0, UBOOL bWire = 0);
+	UBOOL MMCaptureAccum(const TCHAR* Pass, FString& Error, FLOAT Weight = 1.0f, UBOOL bMatte = 0, UBOOL bNoSave = 0);
+	UBOOL MMCaptureShot(const TCHAR* Pass, INT FrameNo, FString& Error, UBOOL bDepth = 0, FLOAT Weight = 1.0f, UBOOL bMatte = 0, UBOOL bNoSave = 0);
 	UBOOL MMCaptureBegin(FString& Reply, const TCHAR* Options = TEXT(""));
 	UBOOL MMCaptureEnd(FString& Reply);
 	void  MMCaptureExit();
@@ -833,15 +853,16 @@ class UOpenGLRenderDevice : public URenderDevice {
 	UBOOL MMLiveExec(const TCHAR* Cmd, FOutputDevice& Ar);
 
 	// Wireframe (MM_Wire.cpp). Kinds: 0 world, 1 mesh/decal, 2 sprite,
-	// 3 first-person weapon, 4 player. See MMWireBegin for the return codes.
+	// 3 first-person weapon. See MMWireBegin for the return codes.
 	INT   MMWireBegin(INT Kind, DWORD PolyFlags = 0);
-	INT   MMWireDecide(INT Kind, DWORD PolyFlags);   // its wireframe part, shared with MMD3D11
+	INT   MMWireDecide(INT Kind, DWORD PolyFlags);
 	void  MMHudLockFrame();
 	UBOOL MMHudScaled(FLOAT Z);
 	DWORD MMHudFlags(DWORD PolyFlags);
 	DWORD MMHudTextFlags(DWORD PolyFlags);
-	INT   MMMeshKind(const FTextureInfo& Info);
+	INT   MMMeshKind();
 	void  MMWireFrameBegin(FSceneNode* Frame);
+	void  MMWireLook(FSceneNode* Frame);
 	void  MMWireCollect(FSceneNode* Frame, FSurfaceInfo& Surface, FSurfaceFacet& Facet);
 	void  MMWireFlush();
 	void  MMWireSecond();
@@ -859,13 +880,10 @@ class UOpenGLRenderDevice : public URenderDevice {
 	void  MMBgFlushBatch(INT L);
 	void  MMBgFlushBatches(UBOOL bEnd = 0);
 	void  MMWireStateBack();
-	INT   MMWireBgWorldMode(FSceneNode* Frame, DWORD PolyFlags);
 	UBOOL MMMatteBgFlat(FPlane& C);
 	UBOOL MMMatteBgWant(INT Kind, DWORD PolyFlags);
 	void  MMMatteBgBegin(DWORD PolyFlags);
 	void  MMMatteBgEnd();
-	UBOOL MMWireBgBegin(DWORD PolyFlags = 0);
-	void  MMWireBgEnd();
 	INT   MMFillBgBegin(INT Kind, DWORD PolyFlags, UBOOL bCanQueue);
 	void  MMFillQueueFacet(FSurfaceFacet& Facet);
 	void  MMFillQueueTris(DWORD PolyFlags);

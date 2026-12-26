@@ -6,7 +6,8 @@
 // too: after some seconds it checks the packages it thinks are missing,
 // minimises the game and offers to install them - although playing the
 // demo needs nothing more. BM_Core spawns this only in the level of a
-// demo being played (see Frame); a game, online or not, never has one.
+// demo being played, with Silence NPLoader in demos on (Extras tab; see
+// Frame); a game, online or not, never has one.
 //
 // It is silenced, not removed: the actor belongs to its demo channel, and
 // udemo removes the channel's actors itself when it seeks back - one

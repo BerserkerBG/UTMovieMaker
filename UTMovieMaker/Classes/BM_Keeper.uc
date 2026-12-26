@@ -15,6 +15,10 @@
 // before a level goes away, which lets BM_Core take its echoes away and give
 // the textures their colour back first.
 //
+// It also tells MMOpenGL where in a picture the game's windows begin, as the colour
+// grade is not for them (BeforePaint): it is the first of them to be drawn (BM_Watch
+// sees to that).
+//
 // It is one pixel in the corner and lets the mouse through. A window that is
 // hidden is taken off its parent's list and would hear nothing, so it stays
 // shown, and closing it closes the menus instead of hiding it.
@@ -26,11 +30,13 @@ var BM_Window Win;            // the UTMovieMaker window, made once and kept whi
 var BM_Watch Watch;
 var config bool bToggleWindow;   // the window key: "set BM_Keeper bToggleWindow True" (BM_Keys), acted on by BM_Watch. Config, as online SET changes config properties only; the game writes it to the ini, so it is cleared there too (ClearToggle)
 
+var config int ShaderKey;        // a custom shader's toggle key: "set BM_Keeper ShaderKey 3", its row's number (BM_ShaderSettings.Id). The same way
+
 function Created()
 {
 	Super.Created();
 	// left set by a game that ended before it was acted on
-	if (bToggleWindow)
+	if (bToggleWindow || ShaderKey != 0)
 		ClearToggle();
 	FindWatch();
 }
@@ -57,10 +63,11 @@ function FindWatch()
 		Watch.Keeper = self;
 }
 
-// The window key's flag back to false, in the ini as well.
+// What the keys have set, back as it was, in the ini as well.
 function ClearToggle()
 {
 	bToggleWindow = false;
+	ShaderKey = 0;
 	SaveConfig();
 }
 
@@ -108,6 +115,15 @@ static function BM_Core CoreOf(UWindowRootWindow Root)
 	if (K == None)
 		return None;
 	return K.EnsureCore();
+}
+
+function BeforePaint(Canvas C, float X, float Y)
+{
+	Super.BeforePaint(C, X, Y);
+	if (Root.Console.bNoDrawWorld)
+		GetPlayerOwner().ConsoleCommand("MOVIEWINDOWS ALL");
+	else if (Root.bUWindowActive || Root.bQuickKeyEnable)
+		GetPlayerOwner().ConsoleCommand("MOVIEWINDOWS");
 }
 
 function Close(optional bool bByParent)

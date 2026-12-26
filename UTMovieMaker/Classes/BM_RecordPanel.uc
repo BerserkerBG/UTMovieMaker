@@ -11,10 +11,10 @@
 // where. The settings are MM_Core's, in UTMovieMaker.ini. (Rows are laid
 // out by BM_Kit: name, list, number box, slider; SameLine puts more on one.)
 //
-// And the recorder's smoothing (BM_RecSmooth's settings), as BersCam has it:
-// on or off, how many of the demo's frames behind he is shown, and its five
-// parts. It works whenever a demo
-// plays, in a take or not, with any renderer.
+// And the recorder's smoothing (BM_RecSmooth's settings): on or off, how many of
+// the demo's frames behind he is shown, and its five parts. It works whenever a
+// demo plays, in a take or not, with any renderer. And the other players', the
+// animations' and the effects' (BM_Core.PlayersFrame), which MMOpenGL does.
 //
 // Outside a demo the same button and key make a live recording: the
 // renderer records the game as it is played, into one video file with its
@@ -41,14 +41,12 @@ var UWindowSmallButton BStart, BDefaults, BOpen;
 var string OpenSaid;            // what Open found, shown in place of the next take's folder for a while
 var int OpenSaidFrames;
 var UWindowCheckbox CbBlur, CbFill, CbHear, CbUnpause, CbHudLock, CbAll;
-var UWindowCheckbox CbSmooth, CbMove, CbRot, CbSteps, CbSteady, CbNoRoll;
-var UWindowLabelControl SmoothInfo;
-// Passes (BM_PassSettings): a row for each effect - its box
-// and the name its files get - and the Depth map row; then the combined rows,
-// each with an On/Off list for each effect.
+var UWindowCheckbox CbSmooth, CbMove, CbRot, CbSteps, CbSteady, CbNoRoll, CbPlayers, CbAnims, CbFx;
+// Passes (BM_PassSettings): a row for each effect, and the Depth map row.
 var UWindowCheckbox FxBox[7], CbCutout;
 var UWindowLabelControl CutoutNote;   // beside Alpha cutout, when the format picked keeps no alpha (its help names those that do)
-var BM_LockCombo DepthFile;
+var BM_LockCombo DepthFile, ApartBox;
+var UWindowLabelControl ApartNote;    // beside Separate: the passes it makes
 var UWindowLabelControl PassInfo;
 var UWindowLabelControl PathLabel, Next, NextIn, NameLabel, NameCodes;
 var BM_Edit PathBox, NameBox;
@@ -62,9 +60,10 @@ var string NextInText;      // the folder the next take goes into, in full
 function Created()
 {
 	Super.Created();
+	class'MM_Core'.static.SettleFormat(GetPlayerOwner());
 
-	AddKeyRow(6, "Custom keybind that opens this window", "Open UTMM window");
-	AddKeyRow(3, "Custom keybind that starts/stops recording", "Record Keybind");
+	AddKeyRow(5, "Opens this window.", "Open UTMM window");
+	AddKeyRow(3, "Starts/stops recording.", "Record Keybind");
 	// Start Recording, under the keybinds and as wide (see BeforePaint), its
 	// label in their column
 	NextY -= 2;
@@ -88,7 +87,7 @@ function Created()
 		"(Demos) It limits how fast the game runs while recording. Real time: the recording process attempts to run the game in real time. Fast as possible: no limit, as fast as your PC can handle.");
 	CbAll = AddCheck("Use all hardware resources",
 		"Records as fast as your computer's hardware resources can handle. Your computer may feel slower until the recording ends.");
-	AddPick(7, "Stop recording", "When demo ends|When cam path ends|After a set length|Only when I stop it",
+	AddPick(7, "Stop recording", "When demo ends|When BersCam path ends|After a set length|Only when I stop it",
 		"(Demos) Set a condition to automatically stop recording. It can also work with BersCam mod.");
 	SameLine();
 	AddRow(10, "Hold (s)", 0.0, 60.0, 0.0, 3600.0,
@@ -213,7 +212,7 @@ function Created()
 
 	AddHead("Demo Smoothing");
 	CbSmooth = AddCheck("Smooth the recorder",
-		"Enable demo smoothing, only for the player that recorded the demo. BersCam can overwrite this setting.");
+		"Enable demo smoothing, only for the player that recorded the demo.");
 	SameLine();
 	AddRow(3, "Frames behind", 1.0, 4.0, 1.0, 4.0,
 		"Specify the frame delay for smoothing to work. 1-4 frames max allowed, default is 3. More frame delay makes the gameplay smoother, less frame delay is closer to the original, but may result in choppy"
@@ -226,14 +225,23 @@ function Created()
 	CheckColumn(CbSteps, 120);
 	SameLine();
 	CbSteady = AddCheck("Steady eye height", "No dip in the POV when firing weapons, dodges or landing. Needs Movement.");
-		CbRot = AddCheck("Rotation", "Aim and body turn smoothly.");
+	CbRot = AddCheck("Rotation", "Aim and body turn smoothly.");
 	CheckColumn(CbRot, 110);
 	SameLine();
 	CbNoRoll = AddCheck("Remove view roll", "The POV stays still when he fires or gets hit.");
-		SmoothInfo = UWindowLabelControl(CreateControl(class'UWindowLabelControl', 8, NextY, 200, 14));
-	SmoothInfo.SetFont(F_Normal);
-	SmoothInfo.bAcceptsFocus = False;
-	NextY += 16;
+	CbPlayers = AddCheck("Smooth everyone else",
+		"All other players (in server demos, everyone) move and turn evenly. Requires MMOpenGL.");
+	SameLine();
+	AddRow(15, "Strength", 0.0, 100.0, 0.0, 100.0,
+		"How much uneven movement is smoothed out. Higher values can round off quick moves.");
+	RowById(15).Quantum = 1.0;
+	SetWhole(15, 1);
+	CbAnims = AddCheck("Smooth animations",
+		"Players and weapons flow from pose to pose, best seen in slow motion. Requires MMOpenGL.");
+	CheckColumn(CbAnims, 110);
+	SameLine();
+	CbFx = AddCheck("Smooth effects",
+		"Explosions, smoke and shock balls fade from one picture to the next. Requires MMOpenGL.");
 
 	AddPasses();
 
@@ -299,20 +307,20 @@ function AddPasses()
 	local int k, r;
 	local string Words[7], Helps[7];
 
-	AddHead("Render passes (Demos only)");
+	AddHead("Record passes (Demos only)");
 	Words[0] = "Main Pass";
 	Words[1] = "Alpha Matte";
 	Words[2] = "X-Ray";
 	Words[3] = "Echoes";
-	Words[4] = "Wireframe";
-	Words[5] = "Clean Plate";
+	Words[4] = "Clean Plate";
+	Words[5] = "Custom Shaders";
 	Words[6] = "Depth Map";
 	Helps[0] = "The normal game picture. Each ticked pass is saved separately and adds recording time.";
 	Helps[1] = "Black and white matte of the players, using the Alpha Matte tab settings.";
 	Helps[2] = "The picture with X-Ray, using the X-Ray tab settings.";
 	Helps[3] = "The picture with Echo Repeater echoes, using the Echo Repeater tab settings.";
-	Helps[4] = "The world drawn as wireframe lines, using the Wireframe tab settings.";
-	Helps[5] = "The picture without the action: players, guns, bodies, projectiles and effects removed, using the Clean Plate tab settings.";
+	Helps[4] = "The picture without the action: players, guns, bodies, projectiles and effects removed, using the Clean Plate tab settings.";
+	Helps[5] = "The picture with the custom shaders that are on in the Custom Shaders tab.";
 	Helps[6] = "A depth map saved with every frame, using the Depth Map tab settings.";
 	for (k = 0; k < 7; k++)
 	{
@@ -337,6 +345,25 @@ function AddPasses()
 			CutoutNote.SetTextColor(Grey);
 			CutoutNote.SetHelpText(CbCutout.HelpText);
 			CutoutNote.bAcceptsFocus = False;
+		}
+		if (r == 5)
+		{
+			// one pass for all of them or one each, beside their row
+			ApartBox = BM_LockCombo(CreateControl(class'BM_LockCombo', 230, NextY - 2, 150, 1));
+			ApartBox.SetFont(F_Normal);
+			ApartBox.SetText("");
+			ApartBox.SetEditable(False);
+			ApartBox.EditBoxWidth = 150;
+			ApartBox.bAcceptsFocus = False;
+			ApartBox.AddItem("Combined");
+			ApartBox.AddItem("Separate");
+			ApartBox.SetHelpText("One pass with all the shaders on it, or a pass for each.");
+			ApartNote = UWindowLabelControl(CreateControl(class'UWindowLabelControl', 390, NextY, 300, 14));
+			ApartNote.SetFont(F_Normal);
+			ApartNote.SetTextColor(Grey);
+			ApartNote.SetHelpText(ApartBox.HelpText);
+			ApartNote.bAcceptsFocus = False;
+			NextY += 4;
 		}
 		if (r == 6)
 		{
@@ -369,18 +396,18 @@ static function string PassWord(int N)
 }
 
 // The pass shown k-th: Main, Alpha Matte, Clean Plate, Depth Map, X-Ray,
-// Wireframe, Echoes.
+// Echoes, Custom Shaders.
 static function int PassOrder(int k)
 {
 	switch (k)
 	{
 		case 0: return 0;
 		case 1: return 1;
-		case 2: return 5;
+		case 2: return 4;
 		case 3: return 6;
 		case 4: return 2;
-		case 5: return 4;
-		case 6: return 3;
+		case 5: return 3;
+		case 6: return 5;
 	}
 	return 0;
 }
@@ -398,7 +425,7 @@ function SyncPasses()
 	Col = Ink;
 	for (r = 0; r < 6; r++)
 	{
-		bRow = class'BM_PassSettings'.default.FxOn[r] != 0;
+		bRow = class'BM_PassSettings'.default.PassOn[r] != 0;
 		SyncCheck(FxBox[r], bRow);
 		FxBox[r].SetTextColor(Col);
 		FxBox[r].bDisabled = !bOn;
@@ -406,10 +433,22 @@ function SyncPasses()
 	// with Alpha Matte; saved with alpha only in a format that keeps it
 	// (the note beside it says so in any other)
 	SyncCheck(CbCutout, class'BM_PassSettings'.default.bMatteAlpha);
-	LockCheck(CbCutout, class'BM_PassSettings'.default.FxOn[1] == 0);
+	LockCheck(CbCutout, class'BM_PassSettings'.default.PassOn[1] == 0);
 	CutoutNote.SetText("");
-	if (class'BM_PassSettings'.default.FxOn[1] != 0 && !class'MM_Core'.static.AlphaFormat(class'MM_Core'.default.CaptureFormat))
+	if (class'BM_PassSettings'.default.PassOn[1] != 0 && !class'MM_Core'.static.AlphaFormat(class'MM_Core'.default.CaptureFormat))
 		CutoutNote.SetText("needs a format with alpha");
+	// one pass for all custom shaders or one each, and which those are
+	ApartBox.SetLocked(class'BM_PassSettings'.default.PassOn[5] == 0, Ink, Grey);
+	if (!ApartBox.bListVisible && ApartBox.GetSelectedIndex() != int(class'BM_PassSettings'.default.bShadersApart))
+		ApartBox.SetSelectedIndex(int(class'BM_PassSettings'.default.bShadersApart));
+	S = "";
+	for (r = 0; r < class'BM_PassSettings'.default.NumApart; r++)
+	{
+		if (r > 0)
+			S = S $ ", ";
+		S = S $ class'BM_PassSettings'.default.ApartName[r];
+	}
+	ApartNote.SetText(S);
 	// the depth map, read with the first pass
 	SyncCheck(FxBox[6], class'BM_DepthSettings'.default.bSaveInTakes);
 	FxBox[6].SetTextColor(Col);
@@ -458,6 +497,8 @@ function float Get(int Id)
 		return FClamp(NoteScale, 0.5, 2.0);
 	if (Id == 14)
 		return FClamp(NoteTop, 0.0, 90.0);
+	if (Id == 15)
+		return Clamp(class'BM_RecSmooth'.default.PlayerSmoothing, 0, 100);
 	return 0.0;
 }
 
@@ -470,6 +511,11 @@ function Put(int Id, float V)
 	else if (Id == 3)
 	{
 		class'BM_RecSmooth'.default.RecLowFrames = FClamp(V, 1.0, 4.0);
+		class'BM_RecSmooth'.static.StaticSaveConfig();
+	}
+	else if (Id == 15)
+	{
+		class'BM_RecSmooth'.default.PlayerSmoothing = Clamp(int(V + 0.5), 0, 100);
 		class'BM_RecSmooth'.static.StaticSaveConfig();
 	}
 	else if (Id == 5)
@@ -629,7 +675,6 @@ function BeforePaint(Canvas C, float X, float Y)
 	FW = FMax(160.0, WinWidth - 8 - Room);
 	Next.WinWidth = FW;
 	NextIn.WinWidth = FW;
-	SmoothInfo.WinWidth = FW;
 	// The folder's full path is long: its end, which says the most, is shown.
 	C.Font = Root.Fonts[F_Normal];
 	if (OpenSaidFrames > 0)
@@ -667,7 +712,7 @@ function BeforePaint(Canvas C, float X, float Y)
 	Ratio.WinWidth = 140;
 	// the pass rows: each box as wide as its name, the row's own extra in
 	// the column
-	for (r = 0; r < 7; r++)
+	for (r = 0; r < ArrayCount(FxBox); r++)
 	{
 		TextSize(C, FxBox[r].Text, TW, TH);
 		FxBox[r].WinLeft = 8;
@@ -681,6 +726,10 @@ function BeforePaint(Canvas C, float X, float Y)
 	TextSize(C, CutoutNote.Text, TW, TH);
 	CutoutNote.WinWidth = TW + 4;
 	DepthFile.WinLeft = LabelX;
+	ApartBox.WinLeft = LabelX;
+	ApartNote.WinLeft = LabelX + ApartBox.WinWidth + 8;
+	TextSize(C, ApartNote.Text, TW, TH);
+	ApartNote.WinWidth = TW + 4;
 	BStart.WinLeft = KeyX;
 	BStart.WinWidth = KeyFieldW;
 }
@@ -709,6 +758,9 @@ function SyncMore()
 				NoteTop = float(GetPlayerOwner().ConsoleCommand("get" @ class'MM_Core'.static.Dev(GetPlayerOwner()) @ "NoteTop"));
 			bNoteOn = GetPlayerOwner().ConsoleCommand("get" @ class'MM_Core'.static.Dev(GetPlayerOwner()) @ "NoteOn") ~= "True";
 		}
+		// (while a take runs its passes stay as they are)
+		if (!class'BM_PassSettings'.default.bInTake)
+			class'BM_PassSettings'.static.AskShaders(GetPlayerOwner());
 		AskWait = 30;
 	}
 	else
@@ -808,7 +860,7 @@ function SyncMore()
 	}
 	else
 	{
-		Next.SetText("Takes need the" @ class'MM_Core'.static.RendererNames(GetPlayerOwner()) @ "renderer.");
+		Next.SetText("Takes need the MMOpenGL renderer.");
 		Next.SetTextColor(Red);
 		NextInText = "";
 	}
@@ -905,7 +957,8 @@ function Act(UWindowDialogControl C, byte E)
 		class'MM_Core'.default.CaptureFrameRate = 60.0;
 		class'MM_Core'.default.bUseMovieClock = true;
 		class'MM_Core'.default.bUseMovieCapture = true;
-		class'MM_Core'.default.CaptureFormat = 14;
+		class'MM_Core'.default.CaptureFormat = 255;
+		class'MM_Core'.static.SettleFormat(GetPlayerOwner());
 		class'MM_Core'.default.CaptureQuality = 70;
 		class'MM_Core'.default.CapturePath = "..\\MovieMakerRecordings";
 		class'MM_Core'.default.CapturePattern = "L__Y-M-D__H-O";
@@ -1019,6 +1072,14 @@ function Act(UWindowDialogControl C, byte E)
 		class'BM_RecSmooth'.static.StaticSaveConfig();
 		return;
 	}
+	else if (C == CbPlayers || C == CbAnims || C == CbFx)
+	{
+		class'BM_RecSmooth'.default.bSmoothPlayers = CbPlayers.bChecked;
+		class'BM_RecSmooth'.default.bSmoothAnims = CbAnims.bChecked;
+		class'BM_RecSmooth'.default.bSmoothFx = CbFx.bChecked;
+		class'BM_RecSmooth'.static.StaticSaveConfig();
+		return;
+	}
 	else
 		return;
 	Save();
@@ -1048,14 +1109,11 @@ function color Pen(bool bOn)
 	return Grey;
 }
 
-// The smoothing's box and row, and its line: who smooths the recorder, and
-// what was measured about this demo. Its parts are locked while it is off
-// (and while BersCam smooths him), the two that need Movement without it.
+// The smoothing's box and row, and its line: what was measured about this demo.
+// Its parts are locked while it is off, the two that need Movement without it.
 function SyncSmooth()
 {
-	local BM_Core C;
-	local string A, B;
-	local bool bOn, bOther;
+	local bool bOn;
 
 	SyncCheck(CbSmooth, class'BM_RecSmooth'.default.bSmoothRecorder);
 	SyncCheck(CbMove, class'BM_RecSmooth'.default.bRecMovement);
@@ -1063,31 +1121,20 @@ function SyncSmooth()
 	SyncCheck(CbSteps, class'BM_RecSmooth'.default.bRecSteps);
 	SyncCheck(CbSteady, class'BM_RecSmooth'.default.bRecSteadyEye);
 	SyncCheck(CbNoRoll, class'BM_RecSmooth'.default.bRecNoRoll);
-	C = class'BM_Keeper'.static.CoreOf(Root);
 	bOn = class'BM_RecSmooth'.default.bSmoothRecorder;
-	bOther = C != None && C.Smooth != None && !C.Smooth.bDeleteMe && C.Smooth.bOtherOn;
-	LockRow(3, !bOn || bOther);
-	LockCheck(CbMove, !bOn || bOther);
-	LockCheck(CbRot, !bOn || bOther);
-	LockCheck(CbSteps, !bOn || bOther || !class'BM_RecSmooth'.default.bRecMovement);
-	LockCheck(CbSteady, !bOn || bOther || !class'BM_RecSmooth'.default.bRecMovement);
-	LockCheck(CbNoRoll, !bOn || bOther);
-	if (bOther)
-	{
-		SmoothInfo.SetText("BersCam is smoothing the recorder: its own settings are used.");
-		SmoothInfo.SetTextColor(Blue);
-		return;
-	}
-	SmoothInfo.SetTextColor(Ink);
-	if (!bOn)
-		SmoothInfo.SetText("Off: the recorder moves as the demo has him.");
-	else if (C == None || C.Smooth == None || C.Smooth.bDeleteMe)
-		SmoothInfo.SetText("No demo is playing.");
-	else
-	{
-		C.Smooth.RecInfo(A, B);
-		SmoothInfo.SetText(A);
-	}
+	LockRow(3, !bOn);
+	LockCheck(CbMove, !bOn);
+	LockCheck(CbRot, !bOn);
+	LockCheck(CbSteps, !bOn || !class'BM_RecSmooth'.default.bRecMovement);
+	LockCheck(CbSteady, !bOn || !class'BM_RecSmooth'.default.bRecMovement);
+	LockCheck(CbNoRoll, !bOn);
+	SyncCheck(CbPlayers, class'BM_RecSmooth'.default.bSmoothPlayers);
+	LockCheck(CbPlayers, Renderer == "");
+	LockRow(15, Renderer == "" || !class'BM_RecSmooth'.default.bSmoothPlayers);
+	SyncCheck(CbAnims, class'BM_RecSmooth'.default.bSmoothAnims);
+	LockCheck(CbAnims, Renderer == "");
+	SyncCheck(CbFx, class'BM_RecSmooth'.default.bSmoothFx);
+	LockCheck(CbFx, Renderer == "");
 }
 
 // A change in the Passes section; true if it was one.
@@ -1099,6 +1146,13 @@ function bool ActPasses(UWindowDialogControl C)
 	{
 		class'BM_DepthSettings'.default.FileType = Clamp(DepthFile.GetSelectedIndex(), 0, 2);
 		class'BM_DepthSettings'.static.StaticSaveConfig();
+		return true;
+	}
+	if (C == ApartBox)
+	{
+		class'BM_PassSettings'.default.bShadersApart = ApartBox.GetSelectedIndex() == 1;
+		class'BM_PassSettings'.static.StaticSaveConfig();
+		AskWait = 0;
 		return true;
 	}
 	if (C == CbCutout)
@@ -1116,8 +1170,9 @@ function bool ActPasses(UWindowDialogControl C)
 	for (r = 0; r < 6; r++)
 		if (C == FxBox[r])
 		{
-			class'BM_PassSettings'.default.FxOn[r] = int(FxBox[r].bChecked);
+			class'BM_PassSettings'.default.PassOn[r] = int(FxBox[r].bChecked);
 			class'BM_PassSettings'.static.StaticSaveConfig();
+			AskWait = 0;
 			return true;
 		}
 	return false;
@@ -1207,6 +1262,7 @@ function float RowDefault(int Id)
 		case 10: return 0;
 		case 11: return 10;
 		case 12: return 8;
+		case 15: return 50;
 	}
 	return NoDefault;
 }
@@ -1226,4 +1282,5 @@ function int PickDefault(int Id)
 
 defaultproperties
 {
+	bAllHere=True
 }

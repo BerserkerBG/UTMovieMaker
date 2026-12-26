@@ -17,6 +17,8 @@ shows every change.
     voice available. On first run it copies the stock ALAudio settings.
   - **Music streaming.** The refill is factored into `MMRefillMusic`, so a take
     can refill before each mix. Songs resume after a device switch.
+    The buffering thread is `MMMusicThread` instead of one of the game's
+    `GThreadFactory`, whose Kill does not always wait for it on Linux.
   - **PlaySound.** During a take:
     - the lowest-priority voice gives way when no channel is free;
     - a no-override sound may replace a slot sound that has under 0.1 s left.

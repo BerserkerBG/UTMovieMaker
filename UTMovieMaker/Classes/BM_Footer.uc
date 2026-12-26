@@ -2,20 +2,23 @@
 // BM_Footer - the strip at the bottom of the UTMovieMaker window: the demo's
 // timeline and its buttons, under every tab.
 //
-// On its own it is the demo's timeline, -15s, Pause and +15s, through udemo:
-// the position read from udemo's driver, a seek asked for as typing "seekto"
-// in the console does (the two jumps too, from where the demo is), the pause
-// set on udemo's spectator.
+// On its own it is the demo's timeline and Pause, through udemo: the position
+// read from udemo's driver, a seek asked for as typing "seekto" in the console
+// does, the pause set on udemo's spectator. With the Extras tab's box ticked,
+// -10s and +10s stand beside Pause: a seek from where the demo is.
 //
 // A camera path tool can add to it, unasked. Each frame the footer looks for
 // an actor in the level that publishes the timeline's state as plain values
 // (TimelineSpanOn, TimelineSpanA, TimelineSpanB, TimelineRun - read by name,
-// so no class of another package is named here). While one does, the path's
-// span is drawn on the bar as a line with its sweep, and the row gains Play
-// Camera and Seek Point 1, which summon the keybind actions it names
-// (TimelinePlay, TimelineSeek); Pause then goes through it too
-// (TimelinePause), as it knows states the plain pause does not. Without one, nothing of this shows: the footer is the
-// timeline and its three buttons alone.
+// so no class of another package is linked here). While one does, the path's
+// span is drawn on the bar as a line with its sweep, and Pause goes through it
+// (TimelinePause), as it knows states the plain pause does not.
+//
+// Play Camera and Seek Point 1 summon the keybind actions it names (TimelinePlay,
+// TimelineSeek). They are there while such a tool is, and with BersCam installed
+// always, unless the Extras tab says no: BersCam's own actor comes only once it has
+// been used in a demo, so until then they summon its actions by their names. Grey
+// while it says that there is no path to play (TimelinePath).
 //
 // While a take records, nothing here is enabled: a seek or a pause would be
 // in the frames. With no demo playing the strip is not shown at all and the
@@ -23,8 +26,9 @@
 //=============================================================================
 class BM_Footer extends UWindowDialogClientWindow;
 
+const PENDWAIT = 0.15;    // real seconds a -10s / +10s press waits for another (SeekBy)
 var UWindowSmallButton PauseBtn, PlayBtn, SeekBtn;
-var UWindowSmallButton BackBtn, FwdBtn;   // -15s and +15s, either side of Pause
+var UWindowSmallButton BackBtn, FwdBtn;   // -10s and +10s, either side of Pause
 var UWindowSmallCloseButton CloseBtn;
 var BM_TabButton PlayStuck;   // PlayBtn, as the button type that can be held down
 
@@ -32,6 +36,11 @@ var BM_TabButton PlayStuck;   // PlayBtn, as the button type that can be held do
 var bool  bDragging;
 var float DragFrac;        // 0..1 while dragging, shown instead of the live position
 var bool  bHoldFrac;       // keep showing the requested spot until the seek lands
+var int   Quiet;           // frames in a row without a seek (see Landed)
+var bool  bPend;           // -10s / +10s pressed, or the bar let go of, the seek not made yet (PendFrame)
+var float PendFrom;        // where the presses count from
+var float PendD;           // what they add up to
+var float PendLeft;        // real seconds until it is made, unless pressed again
 var float TrackL, TrackR;  // the track's extent, worked out each paint
 var float Marker;          // 0..1 mouse position over the bar, -1 when away
 
@@ -56,8 +65,11 @@ var int   SweepState;      // the tool's TimelineRun
 // ---- the path tool, when there is one ----
 var Actor  Tool;           // the actor publishing the timeline's state
 var float  NextLook;       // when to look for one again (real time)
-var float  RealNow;        // real seconds, from Tick
+var float  RealNow;        // real seconds (Tick)
+var int    ClockMs;        // BM_Clock's
+var bool   bJumps;         // -10s and +10s are shown
 var bool   bToolRow;       // the row has the tool's buttons
+var int    Has;            // (its default) BersCam is installed: 1, not: 2, not asked yet: 0
 
 function Created()
 {
@@ -71,28 +83,30 @@ function Created()
 	PauseBtn.SetHelpText("Pause or unpause the demo.");
 
 	BackBtn = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 4, 24, 40, 16));
-	BackBtn.SetText("-15s");
+	BackBtn.SetText("-10s");
 	BackBtn.SetFont(F_Normal);
-	BackBtn.SetHelpText("Back 15 seconds.");
+	BackBtn.SetHelpText("Back 10 seconds.");
 
 	FwdBtn = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 4, 24, 40, 16));
-	FwdBtn.SetText("+15s");
+	FwdBtn.SetText("+10s");
 	FwdBtn.SetFont(F_Normal);
-	FwdBtn.SetHelpText("Forward 15 seconds.");
+	FwdBtn.SetHelpText("Forward 10 seconds.");
 
 	PlayStuck = BM_TabButton(CreateControl(class'BM_TabButton', 68, 24, 84, 16));
 	PlayBtn = PlayStuck;
 	PlayBtn.SetText("Play Camera");
 	PlayBtn.SetFont(F_Normal);
-	PlayBtn.SetHelpText("Plays the camera along the path, as its Play keybind does. Pressed while the camera runs.");
+	PlayBtn.SetHelpText("Plays BersCam's camera along its path. Grey until there is a path.");
 
 	SeekBtn = UWindowSmallButton(CreateControl(class'UWindowSmallButton', 156, 24, 76, 16));
 	SeekBtn.SetText("Seek Point 1");
 	SeekBtn.SetFont(F_Normal);
-	SeekBtn.SetHelpText("Seeks to the path's first point and plays the camera from there, as its Seek keybind does.");
+	SeekBtn.SetHelpText("Seeks to the first point of BersCam's path and plays the camera from there.");
 
 	PlayBtn.HideWindow();
 	SeekBtn.HideWindow();
+	BackBtn.HideWindow();
+	FwdBtn.HideWindow();
 
 	// Close at the right edge (see Resized), in front of the other buttons.
 	CloseBtn = UWindowSmallCloseButton(CreateControl(class'UWindowSmallCloseButton', 4, 24, 48, 16));
@@ -154,9 +168,26 @@ function bool Seeking()
 	return Spec() != None && (Spec().SeekTick > 0 || Spec().bSeeking);
 }
 
+// The seek asked for last is over. A mod that makes the seeks itself takes udemo's
+// back first, and for a frame there seems to be none.
+function bool Landed()
+{
+	return !Seeking() && Quiet >= 3;
+}
+
 function bool Paused()
 {
 	return GetPlayerOwner() != None && GetPlayerOwner().Level.Pauser != "";
+}
+
+// A take recording in the level of actor A (for BM_Core, which has no window).
+static function bool RecordingIn(Actor A)
+{
+	local MM_Core R;
+
+	foreach A.AllActors(class'MM_Core', R)
+		return R.bRecording;
+	return false;
 }
 
 // A take is recording: the footer leaves the demo alone.
@@ -175,21 +206,60 @@ function bool Taking()
 function SeekFrac(float F)
 {
 	local float T;
+	local BM_Core Core;
 
 	if (Spec() == None || Seeking())
 		return;
 	T = StartTime() + FClamp(F, 0.0, 1.0) * PlayLength();
 	T = FClamp(T, StartTime(), StartTime() + PlayLength() - 1.0);
-	GetPlayerOwner().ConsoleCommand("seekto" @ T);
+	Quiet = 0;
+	Core = class'BM_Keeper'.static.CoreOf(Root);
+	if (Core != None && Core.Spec != None)
+		Core.SeekTo(T);
+	else
+		GetPlayerOwner().ConsoleCommand("seekto" @ T);
 }
 
 // From where the demo is, by D seconds, as a click on the bar there would.
+// A seek back reads the demo again from its start (udemo), the longer the
+// further into it: so the presses are added up, the bar showing where they
+// come to at once, and the seek made once they have stopped for PENDWAIT -
+// or once a seek still being made has landed, pressed meanwhile (the presses
+// then count from where it lands). One seek for -10s pressed three times.
 function SeekBy(float D)
 {
-	if (Spec() == None || Seeking() || Taking())
+	if (Spec() == None || Taking())
 		return;
-	DragFrac = FClamp((PlayPos() + D) / PlayLength(), 0.0, 1.0);
+	if (!bPend)
+	{
+		bPend = true;
+		PendD = 0;
+		if (bHoldFrac)
+			PendFrom = DragFrac * PlayLength();
+		else
+			PendFrom = PlayPos();
+	}
+	PendD += D;
+	PendLeft = PENDWAIT;
+	DragFrac = FClamp((PendFrom + PendD) / PlayLength(), 0.0, 1.0);
 	bHoldFrac = true;
+}
+
+function PendFrame(float Delta)
+{
+	if (!bPend)
+		return;
+	if (Spec() == None || Taking())
+	{
+		bPend = false;
+		return;
+	}
+	if (!Landed())
+		return;
+	PendLeft -= Delta;
+	if (PendLeft > 0)
+		return;
+	bPend = false;
 	SeekFrac(DragFrac);
 }
 
@@ -197,10 +267,12 @@ function TogglePause()
 {
 	if (Spec() == None)
 		return;
-	if (Tool != None)
+	if (class'BM_Keeper'.static.CoreOf(Root) != None && class'BM_Keeper'.static.CoreOf(Root).bFloating)
+		class'BM_Keeper'.static.CoreOf(Root).FloatTogglePause();   // (World float: the world's pause, not the driver's)
+	else if (Tool != None)
 		ToolAction("TimelinePause");
 	else
-		Spec().SetPause(!Paused());
+		Spec().Driver.PauseDemo(!Paused());   // (the driver itself: udemo's SetPause is shut while BM_Core keeps a pause through the menus)
 }
 
 // ---------------------------------------------------------- the path tool --
@@ -241,14 +313,33 @@ function int ToolRun()
 	return int(Tool.GetPropertyText("TimelineRun"));
 }
 
+// Is BersCam installed?
+static function bool HasTool()
+{
+	if (default.Has == 0)
+	{
+		default.Has = 2;
+		if (DynamicLoadObject("BersCam.BC_Play", class'Class', true) != None)
+			default.Has = 1;
+	}
+	return default.Has == 1;
+}
+
 // One of the keybind actions the tool names (Which: the property naming it).
 function ToolAction(string Which)
 {
 	local string A;
 
-	if (Tool == None || GetPlayerOwner() == None)
+	if (GetPlayerOwner() == None)
 		return;
-	A = Tool.GetPropertyText(Which);
+	if (Tool != None)
+		A = Tool.GetPropertyText(Which);
+	else if (!HasTool())
+		return;
+	else if (Which == "TimelinePlay")
+		A = "BersCam.BC_Play";
+	else if (Which == "TimelineSeek")
+		A = "BersCam.BC_SeekFirst";
 	if (A != "" && InStr(A, " ") < 0)
 		GetPlayerOwner().ConsoleCommand("summon" @ A);
 }
@@ -283,7 +374,9 @@ function LMouseDown(float X, float Y)
 	Super.LMouseDown(X, Y);
 	if (Spec() == None || Seeking() || Taking() || !OnTrack(X, Y))
 		return;
-	// anywhere on the track grabs it: click and drag are one gesture
+	// anywhere on the track grabs it: click and drag are one gesture (and
+	// -10s / +10s presses not yet made are dropped for it)
+	bPend = false;
 	bDragging = true;
 	DragFrac = FracFromX(X);
 	Root.CaptureMouse(Self);
@@ -317,7 +410,11 @@ function LMouseUp(float X, float Y)
 		return;
 	DragFrac = FracFromX(X);
 	bHoldFrac = true;   // the handle stays there until the seek lands
-	SeekFrac(DragFrac);
+	// The seek is made in Tick, as one of the buttons' is. Asked for here, between two
+	// updates of the level, udemo makes it in a paused demo before anything else can
+	// see that there is to be one.
+	bPend = true;
+	PendLeft = 0;
 }
 
 // The wheel over the footer does nothing, and goes no further.
@@ -424,8 +521,8 @@ function PaintTimeline(Canvas C)
 			DrawSweep(C, SL, SY, SW, T, SweepState == 3);
 	}
 
-	bHot = Marker >= 0.0 && !Seeking();
-	if (Seeking())
+	bHot = Marker >= 0.0 && !Seeking() && !bPend;
+	if (Seeking() || bPend)
 		DrawBarText(C, "SEEKING " $ Clock(TimelineFrac() * Len) $ "...", "", false);
 	else if (bHot)
 		DrawBarText(C, Clock(PlayPos()) $ " / ", Clock(Marker * Len), true);
@@ -477,14 +574,21 @@ function color MixCol(color A, color B, float F)
 	return M;
 }
 
-// UWindow ticks with the real frame time, so the bands keep moving while the
-// demo is paused.
+// By the real time: a paused demo's updates may come with a step of 0, and the
+// presses are to be made and the bands to move all the same.
 function Tick(float Delta)
 {
 	local float P;
 
 	Super.Tick(Delta);
+	if (GetPlayerOwner() != None)
+		Delta = class'BM_Clock'.static.Since(GetPlayerOwner().Level, ClockMs);
 	RealNow += Delta;
+	if (Seeking())
+		Quiet = 0;
+	else if (Quiet < 3)
+		Quiet++;
+	PendFrame(Delta);
 	if (SweepState == 2)
 		SweepOffset += Delta * SWEEPFAST;
 	else if (SweepState == 3)
@@ -522,11 +626,11 @@ function BeforePaint(Canvas C, float X, float Y)
 
 	Super.BeforePaint(C, X, Y);
 	FindTool();
-	if (bHoldFrac && !Seeking())
+	if (bHoldFrac && !bPend && Landed())
 		bHoldFrac = false;
 
-	// the tool's buttons, only while it has a path on the demo
-	bWant = Tool != None && Tool.GetPropertyText("TimelineSpanOn") == "1";
+	// the tool's buttons
+	bWant = class'MM_Core'.default.bToolButtons && (Tool != None || HasTool());
 	if (bWant != bToolRow)
 	{
 		bToolRow = bWant;
@@ -541,6 +645,20 @@ function BeforePaint(Canvas C, float X, float Y)
 			SeekBtn.HideWindow();
 		}
 	}
+	if (class'MM_Core'.default.bSkipButtons != bJumps)
+	{
+		bJumps = !bJumps;
+		if (bJumps)
+		{
+			BackBtn.ShowWindow();
+			FwdBtn.ShowWindow();
+		}
+		else
+		{
+			BackBtn.HideWindow();
+			FwdBtn.HideWindow();
+		}
+	}
 	SetSweepState(ToolRun());
 	PlayStuck.SetStuck(SweepState > 0);
 
@@ -548,6 +666,8 @@ function BeforePaint(Canvas C, float X, float Y)
 	PauseBtn.bDisabled = bOff;
 	BackBtn.bDisabled = bOff;
 	FwdBtn.bDisabled = bOff;
+	if (Tool != None && Tool.GetPropertyText("TimelinePath") == "0")
+		bOff = true;
 	PlayBtn.bDisabled = bOff;
 	SeekBtn.bDisabled = bOff;
 	if (Paused())
@@ -559,19 +679,24 @@ function BeforePaint(Canvas C, float X, float Y)
 	BX = 4;
 	if (bToolRow)
 		BX = PlaceBtn(C, PlayBtn, BX, "Play Camera", "");
-	BX = PlaceBtn(C, BackBtn, BX, "-15s", "");
+	if (bJumps)
+		BX = PlaceBtn(C, BackBtn, BX, "-10s", "", 6);
 	BX = PlaceBtn(C, PauseBtn, BX, "Unpause", "Pause");
-	BX = PlaceBtn(C, FwdBtn, BX, "+15s", "");
+	if (bJumps)
+		BX = PlaceBtn(C, FwdBtn, BX, "+10s", "", 6);
 	if (bToolRow)
 		BX = PlaceBtn(C, SeekBtn, BX, "Seek Point 1", "");
 }
 
 // Sized for the wider of its labels, measured in the bold the held-down Play
-// Camera is drawn in, so the row never shifts.
-function float PlaceBtn(Canvas C, UWindowSmallButton Btn, float X, string LabelA, string LabelB)
+// Camera is drawn in, so the row never shifts; Pad on either side of it
+// together (14 if not given: the jumps' short labels take less).
+function float PlaceBtn(Canvas C, UWindowSmallButton Btn, float X, string LabelA, string LabelB, optional float Pad)
 {
 	local float W, W2, H;
 
+	if (Pad <= 0)
+		Pad = 14;
 	C.Font = Root.Fonts[F_Bold];
 	TextSize(C, LabelA, W, H);
 	if (LabelB != "")
@@ -583,8 +708,8 @@ function float PlaceBtn(Canvas C, UWindowSmallButton Btn, float X, string LabelA
 	C.Font = Root.Fonts[F_Normal];
 	Btn.WinLeft  = X;
 	Btn.WinTop   = 24;
-	Btn.WinWidth = W + 14;
-	return X + W + 14 + 4;
+	Btn.WinWidth = W + Pad;
+	return X + W + Pad + 4;
 }
 
 function Paint(Canvas C, float X, float Y)
@@ -603,9 +728,9 @@ function Notify(UWindowDialogControl C, byte E)
 	if (C == PauseBtn)
 		TogglePause();
 	else if (C == BackBtn)
-		SeekBy(-15.0);
+		SeekBy(-10.0);
 	else if (C == FwdBtn)
-		SeekBy(15.0);
+		SeekBy(10.0);
 	else if (C == PlayBtn)
 		ToolAction("TimelinePlay");
 	else if (C == SeekBtn)
@@ -625,5 +750,6 @@ function Resized()
 
 defaultproperties
 {
+	ClockMs=-1
 	Marker=-1.000000
 }

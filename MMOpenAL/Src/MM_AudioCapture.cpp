@@ -21,6 +21,10 @@
 	  MOVIEAUDIO TO <seconds> | TO FRAME=<n> SUB=<part> FPS=<rate>
 	      mix up to that take time; sent before each step moves the world,
 	      so a sound starts on the frame that first shows its cause
+	  MOVIEAUDIO LEFT [MAX=<seconds>]
+	      answer how many seconds until the last one-shot sound playing now is
+	      out, of those that end within MAX (10): a take that stops with the
+	      demo goes on that long, so the announcer's last sentence is whole
 	  MOVIEAUDIO END
 	      finish the file and switch back to the output device
 	  MOVIEAUDIO HEAR NAME=<player> | HEAR OFF
@@ -436,6 +440,30 @@ UBOOL UALAudioSubsystem::MMExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		}
 		else
 			MMRenderTo(wcstod(Str, nullptr));
+		return 1;
+	}
+	if ( ParseCommand(&Str, TEXT("LEFT")) )
+	{
+		// loops (ambient sounds, a held trigger's) have no end of their own
+		FLOAT Most = 10.0f, Left = 0.0f;
+		Parse(Str, TEXT("MAX="), Most);
+		for ( INT i = 0; i < EffectsChannels; i++ )
+		{
+			ALAudioSoundInstance& P = PlayingSounds[i];
+			if ( !P.Sound || (P.SoundFlags & SF_Loop) || !P.IsPlaying() )
+				continue;
+			// out of hearing: its end is not missed
+			if ( !(P.SoundFlags & SF_No3D) && FDistSquared(LastRenderCoords.Origin, P.Location) > Square(P.Radius) )
+				continue;
+			FLOAT T = MMRemaining(P);
+			if ( T < 0.0f )   // none of it mixed yet
+				T = P.GetHandle()->Duration;
+			if ( P.Pitch > 0.01f )
+				T /= P.Pitch;
+			if ( T <= Most )
+				Left = Max(Left, T);
+		}
+		Ar.Logf(TEXT("%.3f"), Left);
 		return 1;
 	}
 	if ( ParseCommand(&Str, TEXT("HEAR")) )

@@ -13,25 +13,47 @@ one's own, no net driver.
 1. Where the game's code is changed
 -----------------------------------
 
-In a net game MMOpenGL changes none of the game's code. Outside one it
-may make these changes, each undone as soon as a net game starts (the
-first frame drawn in it) and when the renderer shuts down:
+In a net game MMOpenGL changes none of the game's code, with one
+exception: the calls of DrawMesh below, if Brighter Pawns is on.
+Outside one it may make these changes, each undone as soon as a net game
+starts (the first frame drawn in it) and when the renderer shuts down:
 
   Engine.dll  UGameEngine's Tick and GetMaxTickRate, in the engine
               object's function table: the take clock (MOVIECLOCK, demo
-              takes) and the paced frame limiter (FrameLimit). In a net
-              game the limiter paces from the renderer alone.
+              takes), a demo's smoothed players put back before the next
+              update (MOVIEPLAYERS) and the paced frame limiter
+              (FrameLimit). In a net game the limiter paces from the
+              renderer alone.
   Engine.dll  one call in UTexture::Tick, to the texture clock: animated
               textures follow a take's time, not the wall clock.
   Render.dll  its import of appSecondsNew, only while a demo's take runs
               on the take clock: render effects follow the take's time.
-  Render.dll  its calls of URender::DrawMesh, only while a demo plays:
-              telling one actor's mesh from another's (Brighter Pawns,
-              bloom sources, X-ray). Wherever the game runs: demos,
-              offline and online.
+  Render.dll  its calls of URender::DrawMesh: telling one actor's mesh from
+              another's. For Brighter Pawns wherever the game runs, online
+              too; for the matte, X-ray and smooth animations only while a
+              demo plays; for custom shaders in demos and offline.
+  Render.dll  its calls of URender::DrawActorSprite, only while a demo
+              plays: telling which animated sprite is drawn (MOVIEFADES).
+  Engine.dll  ULodMesh's GetFrame, in that class's function table, only
+              while a demo plays: animations drawn in curves (MOVIEPOSES).
+  Render.dll  DrawWorld, in URender's function table, in demos and offline:
+              seen from outside of the level, the surface of water or slime
+              is drawn like any other instead of being left out. And
+              CreateMasterFrame and DrawActor there, only while a custom
+              shader shakes the view: the camera of the picture is moved, the
+              weapon in hand is not (src: MM_View.cpp).
+  Engine.dll  UMesh's GetRenderBoundingBox, in ULodMesh's function table,
+              only while a custom shader shows a mesh as another one: how
+              large that one is on the screen (src: MM_Meshes.cpp).
+  Engine.dll  UModel's LineCheck, in that class's function table, only while
+              the first picture of a demo's take is drawn, and the first few
+              after a seek in a demo: a light that does not reach a moving
+              player is tried again from where he was a moment before, as if
+              the demo had been running all along (src: MM_Time.cpp).
 
 The demo test, each frame: the level's demo driver is a UDemoRecDriver
-with a server connection (src: MMDemoPlaying, MMWhere in MM_Device.cpp).
+with a server connection, and the level has no net driver (src:
+MMDemoPlaying, MMWhere in MM_Time.cpp).
 
 
 2. Locked to demos
@@ -41,15 +63,28 @@ These console commands answer "MMOpenGL: only while a demo plays" in any
 game, online or offline, and anything they had switched on is switched
 off on the first frame outside a demo:
 
-  MOVIEWIRE, MOVIEWIREBG     wireframe
   MOVIEMATTE, MOVIEMATTEBG,
   MOVIEMATTERULES            alpha matte (players cut out on a flat colour)
+  MOVIECLEAN                 clean plate: the gun in hand and decals left out
   MOVIEFILL                  motion-vector fill for motion blur
   MOVIEDEPTH, MOVIEDEPTHSET,
   MOVIEDEPTHVIEW             depth map, and the screen shown as one
   MOVIEXRAYZ, MOVIEXRAYMASK  X-ray: players seen through the level
   MOVIEACCUM                 motion blur: frames added up
   MOVIERES                   a take drawn at another size than the window
+  MOVIEASIDE                 what a mod draws between ASIDE 1 and 0 (a camera
+                             tool's path and texts) is on the screen while a
+                             take runs, but not in the file
+  MOVIEPLAYERS               the demo's players drawn on an even line through
+                             the places the demo has for them. For that the
+                             file is read a second time, ahead of the game
+  MOVIEPOSES                 mesh animations drawn in curves instead of
+                             straight lines from pose to pose
+  MOVIEFADES                 the pictures of animated sprites (explosions,
+                             smoke) faded into one another
+  MOVIEDICE                  a take, and a seek, begin with the same random
+                             numbers and clocks every time, so that two takes
+                             of the same moment are the same
   DemoPauseMouse (setting)   a paused demo in a window keeps the mouse
 
 
@@ -58,22 +93,57 @@ off on the first frame outside a demo:
 
   MOVIECLOCK <fps>           the take clock: the engine ticked by 1/fps a
                              frame. "not used in a net game".
-  SkyOn (setting)            an image in place of the level's sky: in
-                             offline games and demos only
+  MOVIEDOTS ...              a dotted line a mod draws in the world (a camera
+                             path), hidden by walls and players as anything
+                             in it. "no dots here" in a net game.
+  MOVIESHADER ...            custom shaders, see below
+
+Custom shaders (src: MM_Shaders.cpp) are fragment shaders the user has put
+in System\MMOpenGL\CustomShaders, run over the picture of a demo or of an
+offline game. As they come from outside, they are locked more tightly than
+the rest:
+
+  - The renderer keeps nothing of them. No setting names a file; the mod
+    names them by command in each level, and the command is refused in a net
+    game.
+  - Before a file is opened and again before a shader is run, the renderer
+    asks the engine itself (src: Allowed). Either a demo file feeds the level,
+    or the level says it is a game of its own (NM_Standalone); and in both
+    cases it has no net driver, which every net game has, on a server, on a
+    client and on a listen server, and which no script can take away. If it is
+    not so, programs, textures, meshes and names are deleted there and then.
+    So are they on the first frame of a net game, before anything of it is
+    drawn.
+  - In a net game no file of the folder is opened, looked for or built.
+  - A shader gets the finished picture, its depth, the camera, and the places
+    of shots, hits and players, and gives back the colour of a pixel. It has
+    no other way out. Those places are worked out behind the same test.
+  - A line of the file can name settings (numbers, colours, switches, texts),
+    which the shader reads and the mod shows in a window, and pictures: files
+    of the same folder by their plain names, 64 MB at most, read by the
+    renderer's own readers behind the same test. The shader paints with them.
+  - Such a line can also ask the renderer to draw something otherwise: a
+    texture as a picture or as another texture of the game's (src:
+    MM_Swaps.cpp), the level's sky as a picture or with other colours (src:
+    MM_Sky.cpp), a mesh or a player's mesh as another one of the game's or with
+    other textures (src: MM_Meshes.cpp), the world as lines and plain surfaces
+    (src: MM_Wire.cpp), a glow around what is bright (src: MM_Bloom.cpp), or the
+    view shaken by hits (src: MM_Shake.cpp). Nothing of the game's is changed by
+    it but for the length of the draw call. All of it goes with the shaders.
+    For these the user can type the path of a picture anywhere on his disk; it
+    is opened behind the same test and read by the same readers.
 
 
 4. Everywhere
 -------------
 
 Commands:
-  MOVIEBLOOM -1|0|1          bloom as set / off / on
-  MOVIEVIEW 0|1|2            the picture, the glow alone, or half and half
-                             (for setting bloom up)
   MOVIEGRADE 0|1             the colour grade off / on
+  MOVIEWINDOWS [ALL]         what is drawn from here to the end of the frame is
+                             the game's windows, which the grade leaves alone
   MOVIEHUD 0|1               the HUD hidden / shown
   MOVIEDETAIL [0|1|2]        mesh detail asked by UTMovieMaker; counts only
                              while a demo plays. Without a number: a report.
-  MOVIESKY [RELOAD]          the sky image's state; reload it
   MOVIENOTE ... | OFF        a few lines of text at the top of the window
                              (a recording's notes); text only, never in a
                              recording
@@ -93,13 +163,16 @@ Commands:
   MOVIEBLUR ...              motion blur's tone settings (the blur itself is
                              MOVIEACCUM, demo only)
   MOVIEPACE, MOVIETEXRATE    take clock settings; no effect without it
+  MOVIELEVELTIME KEEP|BACK   keeps the level's clock from being moved on twice
+                             by a take's read of the demo; no effect without
+                             the take clock
   MOVIELIMIT <fps>           the paced frame limiter (FrameLimit)
   MOVIESTATS [RESET]         frame time statistics (and the frame-queue
                              limit's waits; with DXGI presentation, the
                              time of each step of its present)
   MOVIEFLUSH                 textures loaded again
   MOVIERENDERER              the renderer's class (the mod sets its settings
-                             through it; MMD3D11 answers too)
+                             through it)
   The stock renderer's: DGL, BUILD, AA.
 
 Settings (MMOpenGL.MMOpenGLRenderDevice) that change the picture:
@@ -108,18 +181,12 @@ Settings (MMOpenGL.MMOpenGLRenderDevice) that change the picture:
                              picture; gamma is always applied in the shader
   Grade* (9)                 colour grade of the finished picture: exposure,
                              contrast, saturation, colour balance
-  Bloom* (40)                glow around bright parts of the finished
-                             picture, up to three layers, each from the
-                             whole picture or only the pixels the world,
-                             meshes or sprites drew (what is visible; the
-                             glow spreads from those pixels alone). The
-                             shock combo's ring and ball count as sprites
-                             in demos only (it needs the demo-only hook)
   PawnBrightness 1-3         pawns and what they carry lit brighter (not
                              decorations); demos, offline and online
   MeshDetail 0-2             1: pawns and what they carry keep their full
                              mesh detail (their LODBias raised); 2: every
                              mesh (the engine's own MLMODE 0)
+  GenerateMipmaps            mipmaps made for textures that have none
   ScreenFlashes              the game's screen flashes drawn or not
   SSAAFactor                 supersampling
   SpriteNoStack              translucent sprites over each other blend with
@@ -128,7 +195,6 @@ Settings (MMOpenGL.MMOpenGLRenderDevice) that change the picture:
                              all stacked; depth-tested as before) put over
                              the world once. Only how the game's own sprites blend
                              with each other changes; online too.
-  Sky* (9)                   the sky image (not in a net game, above)
   ShaderAlphaHUD             (stock "Custom Alpha HUD") off by default
 
 Settings that change nothing on screen:
@@ -167,7 +233,10 @@ Every other setting is the stock renderer's (UTGLR / OldUnreal OpenGLDrv).
 - It sends nothing to a server and calls no replicated function.
 - It reads no actor's data to draw anything the game does not draw: every
   pixel is the game's own picture, or the game's picture changed as a
-  whole (gamma, grade, bloom). The demo-only effects (X-ray, matte,
-  wireframe, depth) are the ones that show what the game would not.
-- It writes to no actor except LODBias (MeshDetail 1), which only decides
-  how many of a mesh's points are drawn.
+  whole (gamma, grade). The demo-only effects (X-ray, matte, depth) and
+  the custom shaders, which never run in a net game, are the ones that show
+  what the game would not.
+- In a net game it writes to no actor except LODBias (MeshDetail 1), which
+  only decides how many of a mesh's points are drawn. In a demo it also places
+  the smoothed players for a picture (MOVIEPLAYERS), and in a take it keeps the
+  level's clock in step (MOVIEDICE).

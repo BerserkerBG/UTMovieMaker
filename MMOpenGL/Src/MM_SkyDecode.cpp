@@ -1,5 +1,6 @@
 /*=============================================================================
-	MM_SkyDecode.cpp: reading the sky image's file (MM_Sky.cpp).
+	MM_SkyDecode.cpp: reading a picture's file, for the sky image (MM_Sky.cpp)
+	and the pictures of custom shaders (MM_Shaders.cpp).
 
 	No engine headers here, as in MM_Encoders.cpp: the engine replaces
 	operator new and delete in every file that includes it, and the readers
@@ -27,6 +28,58 @@
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
+
+// PCX, the format of UT's own texture tools: 8 bits a channel, with a palette
+// of 256 at the end of the file or in three planes. Null: not one, or damaged.
+static unsigned char* Pcx(const unsigned char* D, size_t N, int& W, int& H)
+{
+	if (N < 128 || D[0] != 10 || D[1] > 5 || D[2] > 1 || D[3] != 8)
+		return nullptr;
+	W = D[8] + D[9] * 256 - D[4] - D[5] * 256 + 1;
+	H = D[10] + D[11] * 256 - D[6] - D[7] * 256 + 1;
+	const int Planes = D[65], Line = D[66] + D[67] * 256;
+	if (W < 1 || H < 1 || W > 16384 || H > 16384 || Line < W || (Planes != 1 && Planes != 3))
+		return nullptr;
+	const unsigned char* Pal = nullptr;
+	if (Planes == 1)
+	{
+		if (N < 128 + 769 || D[N - 769] != 12)
+			return nullptr;
+		Pal = D + N - 768;
+	}
+	const size_t End = Pal ? N - 769 : N;
+	unsigned char* Out = (unsigned char*)malloc((size_t)W * H * 4);
+	unsigned char* Row = (unsigned char*)malloc((size_t)Line * Planes);
+	size_t At = 128;
+	if (Out && Row)
+		for (int y = 0; y < H; y++)
+		{
+			memset(Row, 0, (size_t)Line * Planes);
+			for (int i = 0; i < Line * Planes && At < End; )
+			{
+				int Run = 1;
+				unsigned char V = D[At++];
+				if (D[2] == 1 && (V & 0xC0) == 0xC0)
+				{
+					Run = V & 0x3F;
+					if (At >= End)
+						break;
+					V = D[At++];
+				}
+				while (Run-- > 0 && i < Line * Planes)
+					Row[i++] = V;
+			}
+			for (int x = 0; x < W; x++)
+			{
+				unsigned char* P = Out + ((size_t)y * W + x) * 4;
+				for (int c = 0; c < 3; c++)
+					P[c] = Pal ? Pal[Row[x] * 3 + c] : Row[x + c * Line];
+				P[3] = 255;
+			}
+		}
+	free(Row);
+	return Out;
+}
 
 // The file's pixels, RGBA, the top row first: as light in Floats (EXR,
 // Radiance HDR) or as 8-bit in Bytes (everything else); the other is null.
@@ -79,11 +132,17 @@ bool MMSkyDecode(const unsigned char* D, size_t N, int& W, int& H, float*& Float
 		Kind = "QOI";
 		return true;
 	}
+	Bytes = Pcx(D, N, W, H);
+	if (Bytes)
+	{
+		Kind = "PCX";
+		return true;
+	}
 	int C = 0;
 	Bytes = stbi_load_from_memory(D, (int)N, &W, &H, &C, 4);
 	if (!Bytes)
 	{
-		snprintf(Err, ErrLen, "%s (EXR, HDR, PNG, JPG, TGA, BMP, PSD, GIF or QOI)", stbi_failure_reason());
+		snprintf(Err, ErrLen, "%s (EXR, HDR, PNG, JPG, TGA, BMP, PCX, PSD, GIF or QOI)", stbi_failure_reason());
 		return false;
 	}
 	Kind = "8-bit";

@@ -23,11 +23,10 @@ function Dress(Weapon W, Mesh M, float S)
 	ThirdPersonScale = S;
 	if (W != None && !W.bDeleteMe)
 	{
-		// (as they really are, not as wireframe has marked them)
-		Skin = class'BM_WireSettings'.static.RealSkin(W, -1);
+		Skin = W.Skin;
 		Texture = W.Texture;
 		for (k = 0; k < 8; k++)
-			MultiSkins[k] = class'BM_WireSettings'.static.RealSkin(W, k);
+			MultiSkins[k] = W.MultiSkins[k];
 		bMeshEnviroMap = W.bMeshEnviroMap;
 		bMeshCurvy = W.bMeshCurvy;
 		bNoSmooth = W.bNoSmooth;

@@ -347,21 +347,6 @@ function Undress()
 
 //-----------------------------------------------------------------------------
 
-// What the Alpha Matte tab says under its Enable box.
-function string Status()
-{
-	local string T;
-
-	if (Core.Spec == None)
-		return "No demo is playing.";
-	if (!class'BM_MatteSettings'.default.bEnabled)
-		return "A demo is playing. Matte is off.";
-	if (!bOn)
-		return "Matte is starting.";
-	T = "Matte is on:" @ NumKeep @ "players and things in their own look, the rest black.";
-	return T;
-}
-
 event Destroyed()
 {
 	class'BM_MatteSettings'.default.Subject = None;

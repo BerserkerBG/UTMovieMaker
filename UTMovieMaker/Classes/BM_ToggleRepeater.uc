@@ -7,7 +7,7 @@ function Run()
 {
 	class'BM_RepeaterSettings'.default.bEnabled = !class'BM_RepeaterSettings'.default.bEnabled;
 	if (class'BM_RepeaterSettings'.default.bEnabled)
-		class'BM_Effects'.static.OnlyThis(4);
+		class'BM_Effects'.static.OnlyThis(3);
 	class'BM_RepeaterSettings'.static.StaticSaveConfig();
 	Log("Repeater" @ class'BM_RepeaterSettings'.default.bEnabled, 'UTMovieMaker');
 }

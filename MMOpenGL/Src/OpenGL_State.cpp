@@ -26,7 +26,7 @@ void UOpenGLRenderDevice::UpdateStateLocks()
 	/* Required by Texture system (mostly to trigger texture flush) */
 	PL_DetailTextures          = DetailTextures;
 	PL_ForceNoSmooth           = ForceNoSmooth;
-	PL_AlwaysMipmap            = AlwaysMipmap;
+	PL_GenerateMipmaps         = GenerateMipmaps;
 	SupportsTC                 = UseHDTextures;
 
 	/* Required for updating global Sampler objects */
@@ -60,6 +60,11 @@ void UOpenGLRenderDevice::Exit()
 	if ( GL->MakeCurrent(GL->Window) )
 	{
 		MMBloomExit();
+		MMDotsExit();
+		MMShadersExit();
+		MMSkyExit();
+		MMAsideExit();
+		MMViewExit();
 		MMNoteFree();
 		DestroyMainFramebuffer();
 		DestroySamplers();

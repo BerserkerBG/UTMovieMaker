@@ -11,6 +11,7 @@ var float WantW, WantH;             // the size it is meant to be: FullW x FullH
 var bool  bFitting;                 // FitToScreen is sizing it (not the user)
 
 var float DriverCheckIn;            // seconds until the demo driver check - see Tick
+var int   ClockMs;                  // BM_Clock's
 var bool  bDriverChecked;           // read as default.bDriverChecked: once per run of the game
 var UWindowMessageBox DriverBox;    // the stock-driver question, while it is open
 var bool  bFormatChecked;           // read as default.bFormatChecked: once per run of the game
@@ -48,21 +49,24 @@ function ResetAll()
 			Kits[i].Act(Kits[i].DefaultsBtn, DE_Click);
 	}
 	// every effect off, its tab made yet or not
-	class'BM_MatteSettings'.default.bEnabled = false;
-	class'BM_MatteSettings'.static.StaticSaveConfig();
-	class'BM_DepthSettings'.default.bEnabled = false;
-	class'BM_DepthSettings'.static.StaticSaveConfig();
-	class'BM_XRaySettings'.default.bEnabled = false;
-	class'BM_XRaySettings'.static.StaticSaveConfig();
-	class'BM_WireSettings'.default.bEnabled = false;
-	class'BM_WireSettings'.static.StaticSaveConfig();
-	class'BM_RepeaterSettings'.default.bEnabled = false;
-	class'BM_RepeaterSettings'.static.StaticSaveConfig();
-	// and every UTMovieMaker keybind cleared (the effects', Record, Open
-	// UTMM window)
-	if (GetPlayerOwner() != None)
-		for (i = 0; i <= 6; i++)
-			class'BM_Keys'.static.UnbindAll(GetPlayerOwner(), class'BM_Keys'.static.Cmd(i));
+	class'BM_Effects'.static.OnlyThis(-1);
+	class'BM_ShaderSettings'.static.Reset();
+	class'BM_ShaderSettings'.static.Save();
+	// the Extras tab's, its tab made yet or not
+	class'MM_Core'.default.bKeepPauseOnMenu = true;
+	class'MM_Core'.default.bHideSeekMessages = true;
+	class'MM_Core'.default.bWorldFloat = true;
+	class'MM_Core'.default.bFixGameClock = true;
+	class'MM_Core'.default.bSilenceNPLoader = true;
+	class'MM_Core'.default.bHoldPoses = true;
+	class'MM_Core'.default.bSkipButtons = true;
+	class'MM_Core'.default.bToolButtons = true;
+	class'MM_Core'.default.bToolAside = true;
+	class'MM_Core'.static.StaticSaveConfig();
+	if (GetPlayerOwner() != None && class'MM_Core'.static.RendererNext(GetPlayerOwner()) != "")
+		GetPlayerOwner().ConsoleCommand("set" @ class'MM_Core'.static.Dev(GetPlayerOwner()) @ "DemoPauseMouse True");
+	// and every UTMovieMaker keybind cleared
+	class'BM_Keys'.static.UnbindOurs(GetPlayerOwner());
 	for (i = 0; i < NumKits; i++)
 		if (Kits[i] != None)
 			Kits[i].KeysChanged();
@@ -131,7 +135,8 @@ function Close(optional bool bByParent)
 
 	WC = Root.Console;
 	Super.Close(bByParent);
-	if (!bByParent && WC != None && WC.bQuickKeyEnable)
+	// (a shader's settings window can stay: it takes UWindow down then)
+	if (!bByParent && WC != None && WC.bQuickKeyEnable && class'BM_ShaderWindow'.static.Find(Root, -1) == None)
 		WC.CloseUWindow();
 }
 
@@ -158,8 +163,12 @@ function WindowShown()
 function Tick(float Delta)
 {
 	Super.Tick(Delta);
+	// (a click brings this one to the front)
+	class'BM_ShaderWindow'.static.Above(Self);
 	if (DriverCheckIn <= 0.0 || !bWindowVisible)
 		return;
+	if (GetPlayerOwner() != None)
+		Delta = class'BM_Clock'.static.Since(GetPlayerOwner().Level, ClockMs);
 	DriverCheckIn -= Delta;
 	if (DriverCheckIn > 0.0)
 		return;
@@ -189,6 +198,7 @@ function CheckFormat()
 	local int F, G;
 	local string Why;
 
+	class'MM_Core'.static.SettleFormat(GetPlayerOwner());
 	F = class'MM_Core'.default.CaptureFormat;
 	Why = class'MM_Core'.static.FormatProblem(GetPlayerOwner(), F);
 	if (Why == "")
@@ -270,8 +280,9 @@ function EscClose()
 
 defaultproperties
 {
+	ClockMs=-1
 	FullW=400
 	FullH=520
 	ClientClass=Class'BM_Client'
-	WindowTitle="UTMovieMaker v102"
+	WindowTitle="UTMovieMaker v103"
 }

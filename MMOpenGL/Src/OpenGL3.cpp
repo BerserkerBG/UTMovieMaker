@@ -225,7 +225,7 @@ void FOpenGL3::Lock()
 		UpdateGlobalRender = true;
 	}
 
-	// MMOpenGL: grade and view mode
+	// MMOpenGL: grade
 	{
 		FPlane A, B, C;
 		RenDev->MMGradeParams(A, B, C);
@@ -234,12 +234,6 @@ void FOpenGL3::Lock()
 			RenDev->GlobalRenderData.GradeA = A;
 			RenDev->GlobalRenderData.GradeB = B;
 			RenDev->GlobalRenderData.GradeC = C;
-			UpdateGlobalRender = true;
-		}
-		RenDev->MMBloomParams(A);
-		if ( A != RenDev->GlobalRenderData.BloomA )
-		{
-			RenDev->GlobalRenderData.BloomA = A;
 			UpdateGlobalRender = true;
 		}
 	}

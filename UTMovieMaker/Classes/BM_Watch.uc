@@ -32,6 +32,7 @@ var bool bLODOff;               // full mesh detail was asked for an effect (see
 var bool bLODOurs;              // of our renderer (MOVIEDETAIL), not with "mlmode"
 var int LODWait;                // frames until it is sent again
 var int LastTag;                // the frame tag the renderer was given last
+var float LevelClock;           // the time of the level looked at last (see Shaders)
 var MM_Batch Batch;             // batch mode, when UTMovieMakerBatch.ini asks for it (see MM_Batch)
 
 event Tick(float Delta)
@@ -45,12 +46,21 @@ event Tick(float Delta)
 		Destroy();
 		return;
 	}
+	if (Keeper.Root.FirstChildWindow != Keeper)
+		Keeper.SendToBack();
 	// The window key. A console command sets the keeper's flag (SET reaches
 	// any object of this game, online as well); it is acted on here.
 	if (Keeper.bToggleWindow)
 	{
 		Keeper.ClearToggle();
 		class'BM_MenuItem'.static.ToggleWindow(Keeper.Root);
+	}
+	// and a custom shader's, where there can be one
+	if (Keeper.ShaderKey != 0)
+	{
+		if (ShadersCan())
+			class'BM_ShaderSettings'.static.Toggle(Keeper.ShaderKey);
+		Keeper.ClearToggle();
 	}
 	Con = Keeper.Root.Console;
 	if (Con != None && Con.Root != None && Con.Root != Keeper.Root)
@@ -92,10 +102,47 @@ event Tick(float Delta)
 		TexState.Restore();
 	if (C != None)
 		C.Frame(self);
+	Shaders();
 	Flush();
 	MeshLOD(C);
 	SendTag();
 	TakeAfterLevel(C);
+}
+
+// The player whose screen it is.
+function PlayerPawn Viewer()
+{
+	if (Keeper != None && Keeper.Root != None && Keeper.Root.Console != None && Keeper.Root.Console.Viewport != None)
+		return Keeper.Root.Console.Viewport.Actor;
+	return None;
+}
+
+// Custom shaders are for demos and for a game of one's own, not for a net game. (It
+// is the renderer that sees to it, by what the engine itself knows of the level:
+// this only spares it the asking.)
+function bool ShadersCan()
+{
+	local PlayerPawn P;
+
+	P = Viewer();
+	if (P == None)
+		return false;
+	return class'udnative'.static.DemoActive(P.XLevel) == 2 || P.Level.NetMode == NM_Standalone;
+}
+
+// The renderer told what the Custom Shaders tab says (BM_ShaderSettings). In a new
+// level it is told anew: known by its clock, as the same map can be loaded again.
+function Shaders()
+{
+	local PlayerPawn P;
+
+	P = Viewer();
+	if (P == None)
+		return;
+	if (P.Level.TimeSeconds < LevelClock)
+		class'BM_ShaderSettings'.static.Forget();
+	LevelClock = P.Level.TimeSeconds;
+	class'BM_ShaderSettings'.static.Sync(P, ShadersCan());
 }
 
 // A take's next step, published once all of this frame's work is done and
@@ -120,9 +167,7 @@ function SendTag()
 	// (every frame of a take, in case the renderer was started anew meanwhile)
 	if (class'BM_PassSettings'.default.FrameTag == LastTag && !class'MM_Core'.default.bRecordingNow)
 		return;
-	P = None;
-	if (Keeper != None && Keeper.Root != None && Keeper.Root.Console != None && Keeper.Root.Console.Viewport != None)
-		P = Keeper.Root.Console.Viewport.Actor;
+	P = Viewer();
 	if (P == None)
 		return;
 	LastTag = class'BM_PassSettings'.default.FrameTag;
@@ -181,9 +226,8 @@ function LODBack()
 // actor, in the entry level, does not reach it.
 function string ViewCommand(string Cmd)
 {
-	if (Keeper != None && Keeper.Root != None && Keeper.Root.Console != None && Keeper.Root.Console.Viewport != None
-		&& Keeper.Root.Console.Viewport.Actor != None)
-		return Keeper.Root.Console.Viewport.Actor.ConsoleCommand(Cmd);
+	if (Viewer() != None)
+		return Viewer().ConsoleCommand(Cmd);
 	return "";
 }
 
@@ -195,7 +239,7 @@ function Flush()
 	if (TexState != None && TexState.bFlushWanted)
 	{
 		TexState.bFlushWanted = false;
-		// Our renderers can throw away just their texture copies, which is
+		// Our renderer can throw away just its texture copies, which is
 		// all this needs; the game's FLUSH reloads every texture of the level
 		// at once (slow, and "PRECACHING" is shown) - fine now and then, not
 		// for every frame of a take with passes.

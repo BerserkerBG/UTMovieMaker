@@ -9,14 +9,13 @@
 
 	  0 Matte  MOVIEMATTEBG 1 (MM_Matte.cpp): world black, kept actors in
 	           flat colours or as drawn (alpha cutout).
-	  1 Wire   MOVIEWIREBG 1 (MM_Wire.cpp): the world as lines.
-	  2 Fill   MOVIEFILL 1 (MM_Fill.cpp): R32F id per pixel plus a depth
+	  1 Fill   MOVIEFILL 1 (MM_Fill.cpp): R32F id per pixel plus a depth
 	           texture, for motion vectors. Not saved or read back.
 
 	Layers are frame-sized including supersampling, with their own depth
 	(ClearZ reaches them too). At the end of the frame they are downsampled
-	and read back through PBOs (MMCaptureBg); MOVIESHOT ... MATTE / WIRE
-	saves them with the frame. Grade, bloom and gamma do not apply.
+	and read back through PBOs (MMCaptureBg); MOVIESHOT ... MATTE saves
+	the first with the frame. Grade, bloom and gamma do not apply.
 =============================================================================*/
 
 #include "OpenGLDrv.h"
@@ -344,19 +343,16 @@ void MMBgReset()
 }
 
 /*-----------------------------------------------------------------------------
-	Flat batches for the matte and wire layers.
+	Flat batches for the matte layer.
 
-	Most of what goes into those layers is one flat colour per draw: the
-	map black in the matte, filled with the background colour (and offset
-	back) in the wire layer; meshes black in the matte. Drawn as the stock
-	draw, each would bind the layer and back again, flush the stock batch
-	and upload the colour - twice per draw. These are collected instead
-	(MMBgQueueFacet, MMBgQueueTris) and drawn per layer in one draw with a
-	program of their own (MMBgFlushBatches): before the wire layer's lines,
-	at a new scene node, ClearZ, the end of the world and the end of the
-	frame. They are opaque and depth-tested, so the order they come in does
-	not matter. Masked, see-through and textured ("as drawn") draws stay
-	stock draws.
+	Most of what goes into it is one flat colour per draw: the map and most
+	meshes are black. Drawn as the stock draw, each would bind the layer and
+	back again, flush the stock batch and upload the colour - twice per draw.
+	These are collected instead (MMBgQueueFacet, MMBgQueueTris) and drawn in
+	one draw with a program of their own (MMBgFlushBatches): at a new scene
+	node, ClearZ, the end of the world and the end of the frame. They are
+	opaque and depth-tested, so the order they come in does not matter.
+	Masked, see-through and textured ("as drawn") draws stay stock draws.
 -----------------------------------------------------------------------------*/
 
 namespace MMBgBatch
@@ -367,7 +363,7 @@ namespace MMBgBatch
 		TArray<float> V;
 		FLOAT         Proj[16];
 	};
-	static FBatch Batches[2];    // layer 0 (matte), 1 (wire)
+	static FBatch Batches[1];    // layer 0 (matte)
 	static const INT MaxFloats = 6 * 1024 * 1024;
 	static GLuint Prog = 0, Vao = 0, Vbo = 0;
 	static GLint  ProjLoc = -1;
@@ -464,7 +460,7 @@ namespace MMBgBatch
 	}
 }
 
-// Whether the draw about to be made into layer L (0 matte, 1 wire) can be
+// Whether the draw about to be made into layer L (0 matte) can be
 // collected: opaque, unmasked, no clip planes, nothing in the way of the
 // batch program. A batch made with another projection is drawn first.
 UBOOL UOpenGLRenderDevice::MMBgQueueOk(INT L, DWORD PolyFlags)
@@ -475,7 +471,7 @@ UBOOL UOpenGLRenderDevice::MMBgQueueOk(INT L, DWORD PolyFlags)
 		| PF_AlphaBlend
 #endif
 		;
-	if ( L < 0 || L > 1 || (PolyFlags & Skip) || NumClipPlanes != 0 || (GUglyHackFlags & HACKFLAGS_NoNearZ)
+	if ( L != MM_BG_MATTE || (PolyFlags & Skip) || NumClipPlanes != 0 || (GUglyHackFlags & HACKFLAGS_NoNearZ)
 		|| GetContextType() != CONTEXTTYPE_GL3 || MMDevFlag(L"MMGL_BGNOBATCH") || !Setup() )
 		return 0;
 	FBatch& B = Batches[L];
@@ -534,7 +530,7 @@ void UOpenGLRenderDevice::MMBgQueueTris(INT L, const FSceneNode* Frame, const FT
 	}
 }
 
-// Layer L's batch drawn (the wire layer's offset back, as its stock fills are).
+// Layer L's batch drawn.
 void UOpenGLRenderDevice::MMBgFlushBatch(INT L)
 {
 	using namespace MMBgBatch;
@@ -564,13 +560,7 @@ void UOpenGLRenderDevice::MMBgFlushBatch(INT L)
 	FOpenGLBase::glColorMask(1, 1, 1, 1);
 	if ( FOpenGLBase::glPolygonMode )
 		FOpenGLBase::glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-	if ( L == MM_BG_WIRE )
-	{
-		FOpenGLBase::glPolygonOffset(1.0f, 2.0f);
-		FOpenGLBase::glEnable(GL_POLYGON_OFFSET_FILL);
-	}
-	else
-		FOpenGLBase::glDisable(GL_POLYGON_OFFSET_FILL);
+	FOpenGLBase::glDisable(GL_POLYGON_OFFSET_FILL);
 	FOpenGLBase::glUseProgram(Prog);
 	Matrix4fv(ProjLoc, 1, GL_FALSE, B.Proj);
 	FOpenGLBase::glBindVertexArray(Vao);
@@ -590,16 +580,13 @@ void UOpenGLRenderDevice::MMBgFlushBatch(INT L)
 	B.V.EmptyNoRealloc();
 }
 
-// Every layer's batch drawn (the matte's, the wire's, the fill's). At the
-// end of the frame (bEnd) a matte or wire layer that got nothing at all is
-// still cleared, so the frame has one.
+// Every layer's batch drawn (the matte's, the fill's). At the end of the
+// frame (bEnd) a matte that got nothing at all is still cleared, so the
+// frame has one.
 void UOpenGLRenderDevice::MMBgFlushBatches(UBOOL bEnd)
 {
 	MMBgFlushBatch(MM_BG_MATTE);
-	MMBgFlushBatch(MM_BG_WIRE);
 	MMFillFlush();
-	if ( bEnd && GMMBgBound < 0 )
-		for ( INT L = MM_BG_MATTE; L <= MM_BG_WIRE; L++ )
-			if ( GMMBg[L].Now && !GMMBg[L].Drawn && MMBgBind(L) )
-				MMBgUnbind();
+	if ( bEnd && GMMBgBound < 0 && GMMBg[MM_BG_MATTE].Now && !GMMBg[MM_BG_MATTE].Drawn && MMBgBind(MM_BG_MATTE) )
+		MMBgUnbind();
 }

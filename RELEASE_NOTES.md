@@ -1,10 +1,51 @@
 ## What's new
 
-- Live recordings (playing or spectating, outside a demo) now record in the Output Format you chose, as demo recordings do. With an image format chosen they still pick a video format themselves.
-- Custom resolution now works for live recordings too, online or offline, with its HUD Lock. While recording, the window shows the picture fitted in, and the Recording note shows the size.
-- New -15s and +15s buttons either side of Pause under the timeline.
-- Seeking back in a demo keeps the player you are watching. Before, the view could drop to the free camera, mostly near the demo's start and with the last player of the Fire cycle.
-- About: GitHub Page link under the title.
-- The keybind fields' help now shows their own row's text.
-- Fixed (Linux): the game crashed when leaving a server, or a game you hosted.
-- Fixed: in Borderless or Windowed, opening the menu, the console or any window over a paused demo with "Keep mouse when paused" kept the mouse trapped in the game window with UT's own pointer. The mouse is now let go while the menu is up.
+- Smooth players, animations and effects (Movie Maker tab, Demo Smoothing). All three are on by default:
+  - Smooth everyone else: all players in a demo now move, turn and lean evenly, not only the one who recorded it. In a demo recorded by a server they went in uneven steps, which showed as jitter, most of all in slow motion.
+  - Smooth animations: the animations of players and weapons flow from pose to pose in curves instead of straight lines. You see it best in slow motion.
+  - Smooth effects: explosions, smoke, shock balls and other animated sprites fade from one picture to the next instead of jumping. The shock ball and the pulse gun's plasma also showed their pictures in the wrong order, which made them flicker back and forth. In demos the order is right now.
+  - A demo started Frame based (a plain `demoplay` in the console, or that Timing in the Demo Manager) now plays Time based, so slow motion runs at your full frame rate. You can switch back in udemo's own window.
+- New Custom Shaders tab, for demos and offline games. Eight shaders come with it:
+  - Shockwaves: rockets, grenades, flak balls, exploding ripper blades and combos send a wave through the air that bends what is behind it. It can be limited to the shots of the player you watch.
+  - Cinematic: the colours of a film, with contrast, dark corners, a soft glow, grain and black bars.
+  - Screen Shake: the camera shakes when something blows up. You choose how it moves, how hard each weapon shakes it, and whose hits count.
+  - Bloom: this was in Video Settings and is now a shader, with the same settings. It works in demos and offline games, no longer online.
+  - Wireframe: this was a udemo effect and is now a shader with a new look. The surfaces between the lines can have one colour for floors, one for walls and one for ceilings, one colour for all, a light from one side, the map's own light, or their textures. Players, the weapon in hand, pickups and all other models have colours of their own, and players can have their team's.
+  - Skybox Replacer: shows a 360 degree picture of yours as the sky. This was Replace the sky in Video Settings and is now a shader. Without a picture its settings change the look of the level's own sky.
+  - Mesh Replacer: shows a mesh as another one, or a player as any model you like, with textures of yours if you like.
+  - Texture Replacer: shows a texture as a picture of yours or as another texture. A list has the textures of whatever you spectate, to copy them from.
+  - Add as many rows as you need, up to 50. The top one lies on top of the others. Every row has its own toggle keybind and its own settings window. Shockwaves and Screen Shake have a test shot to try them out.
+  - Write your own: a shader is a text file (.glsl) in `System/MMOpenGL/CustomShaders`, and the ReadMe in that folder tells how. A shader can use how far away everything is, the camera, and where the shots, the hits and the players are, and it can bring its own settings and pictures.
+  - Shaders go by the game's time. They stand still in a pause and are slow in slow motion.
+  - New Custom Shaders record pass, to save the picture with them as a separate file, or a file for each of them.
+- New Extras tab for how demos play. Everything has its own checkbox and is on by default:
+  - World float (freeze demo end): a demo no longer ends. Just before its end it stands still while the world keeps going, so you can look around. Seek back to play on. A recording made through the end goes on filming the world until its Stop recording setting.
+  - Keep demo paused when closing menus: closing UT's menu no longer plays a demo you paused.
+  - Hide seek messages: the lines udemo prints after a seek, and the match info a seek can bring back, stay off the screen.
+  - Fix game clock after seeks: the match timer and the scoreboard's times are right after every seek. A seek back while paused also keeps the IG+ and UTPure timer on the HUD.
+  - Fix IG+ animations: players no longer jump to another pose when a demo is paused, and no longer slide along in the last pose of a dodge in recordings.
+  - Silence NPLoader in demos: what UTMovieMaker already did, now with a checkbox.
+  - Keep mouse when paused, moved here from Render Settings.
+  - Show -10s and +10s buttons: the timeline's jump buttons were -15s and +15s. Pressed a few times in a row they add up and make one seek.
+  - Show BersCam buttons: with BersCam installed, Play Camera and Seek Point 1 are always beside the timeline's other buttons.
+  - Keep BersCam out of recordings: BersCam's camera path, its points, its HUD and its messages stay on your screen while you record a demo, but are not in the recording.
+- udemo Matte, udemo Effects and Custom Shaders are now under one tab, Compositing. A check mark on a tab shows that something in it is switched on. Clean Plate has a toggle keybind now too.
+- Water and slime no longer disappear when a free camera leaves the level (demos and offline).
+- Generate mipmaps is a new option in Render Settings (off by default): textures made without mipmaps no longer shimmer in the distance.
+- Two recordings of the same moment now match in everything that happens: gibs, blood, sparks, smoke, the marks on the walls and the light on the players are the same every time, not only the players and the camera. This makes it easy to put a second recording with other settings on top of the first. Works with BersWeapons and with BersCam's camera paths too.
+- Recordings always show players in full detail, also while your computer records slowly.
+- The timeline and its buttons put everyone exactly where they were at that moment, also while the demo is paused. After a seek back, gibs and marks from later in the demo are gone.
+- A recording that stops when the demo ends goes on until the last sounds are out, so the announcer finishes his sentence.
+- Exposure, contrast and the other colour settings change the game's picture only. UT's menus and windows keep their own colours, so they stay readable.
+- Right-click a keybind field for Clear Keybind.
+- HUD Lock: when the custom height is close to a whole multiple of your game's height (1368 to 1440, for example), the HUD is drawn pixel for pixel, so its text stays sharp.
+- The default output format is H.265 with your graphics card's encoder on NVIDIA cards.
+- Reset All Settings is on the Movie Maker tab only.
+- The window's tabs now fit its width, so the last tab is no longer cut off.
+- The game's Paused message is no longer in the recording.
+- MMOpenGL can draw BersCam's camera path itself: a dense dotted line, hidden behind walls, without using up sprites.
+- MMOpenAL has the sound and music fixes of OldUnreal's patch 469f-rc8: music fades and song changes, weapon sounds that looped on after firing stopped, zone reverb, and several crashes. UTMovieMaker works with 469f-rc8.
+- Fixed: the game's clock ran twice as fast in recordings, so muzzle flashes were half as long as they should be.
+- Fixed: animated textures kept moving while a demo was paused.
+- Fixed on Linux: a rare crash when a map or a demo was loaded while music was playing.
+- Fixed: seeking back could leave a sound playing forever, such as a CTF flag alarm.

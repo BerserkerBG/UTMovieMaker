@@ -26,23 +26,11 @@
 	renderer shuts down - and in a net game, as client or host, none of it
 	is in place (MMTimeNetGame): no hook, no patch, the take clock off. The
 	paced limiter works there all the same, from the renderer alone.
-
-	Shared with MMD3D11 (built there with MMD3D11 defined): the frame queue
-	and the DXGI present's stats are MMOpenGL's only.
 =============================================================================*/
 
-#ifdef MMD3D11
-#include "Precomp.h"
-#include "MMD3D11RenderDevice.h"
-#include "MMShared.h"
-#define MM_LOG TEXT("MMD3D11")
-#define MM_DEVICE UMMD3D11RenderDevice
-#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
 #define MM_LOG TEXT("MMOpenGL")
-#define MM_DEVICE UOpenGLRenderDevice
-#endif
 #include <algorithm>
 
 #ifdef _WIN32
@@ -73,8 +61,13 @@ namespace MMTime
 	static DOUBLE   TexReal  = 0.0;       // the real time it last went by
 	static DOUBLE   TexPending = 0.0;     // locked steps since the last frame was drawn
 	static DOUBLE   TexRate  = 1.0;       // texture seconds per locked second
-	static DOUBLE   TakePace = 0.0;
-	static DOUBLE   RenderTime = -1.0;    // the render clock (MMRenderClock); <0: not started       // a locked take at most this many times real time (0: as fast as it goes)
+	static DOUBLE   FilmTime = 0.0;       // seconds of film: real time, in a take the video's own (MMFilmTime)
+	static DOUBLE   FilmPending = 0.0;    // what a take has added to it since the last picture
+	static DOUBLE   FilmRate = 1.0;       // seconds of the video per locked second
+	static ULevel*  LevelOf  = nullptr;   // MOVIELEVELTIME: the level whose clock is kept,
+	static FTime    LevelAt;              // and what it stood at
+	static DOUBLE   TakePace = 0.0;       // a locked take at most this many times real time (0: as fast as it goes)
+	static DOUBLE   RenderTime = -1.0;    // the render clock (MMRenderClock); <0: not started
 	// The last frames' swap-to-swap times, for MOVIESTATS.
 	static const INT StatMax = 1200;
 	static DOUBLE   StatTimes[StatMax];
@@ -220,8 +213,231 @@ namespace MMTime
 		return Min(DeltaTime, 1.0f / 60.0f);
 	}
 
+	// THE SAME TAKE TWICE (MOVIEDICE). A take reads the demo to the same moments
+	// every time; what the game adds of its own goes by what was before it, and
+	// two takes of one moment had other sparks, and other light on a player. In a
+	// demo's take, and nowhere else, all of that begins with the take:
+	//
+	// - The random numbers. They are drawn while the level is updated (Part 0),
+	//   while the demo is read (1) and while the picture is drawn (2), and before
+	//   each the generator is set to a number made of the moment: one more or one
+	//   less drawn in one part changes nothing in the next. In the update once more
+	//   (3), from an actor that has been there since the demo began: before it come
+	//   the map's own, whose timers go on through every seek and stand elsewhere in
+	//   every take, after it what the demo brings in. A seek that runs the level up
+	//   to its moment in steps can have the same (4, 5), so that what lies about
+	//   when the take begins is the same as well. Only games that let theirs be set
+	//   have this (Core's appSrand, 469f). (The engine draws one for the name of
+	//   every actor it spawns, but not for the first of a class: so that this one
+	//   makes no difference either, no class is new any more - Named.)
+	// - Which lights reach an actor. Render.dll looks at each light once in 16
+	//   frames, by the viewport's frame count, and keeps what it found, fading: it
+	//   forgets all that, and the count starts at a multiple of 16.
+	// - The level's clock while a picture is drawn: pulsing lights and moving
+	//   textures go by it, and it has gone further with every seek. For the drawing
+	//   alone it is the take's own, from the demo's time on. The lights go by the
+	//   script's copy of it: that one only while the world is drawn (WorldBegin),
+	//   not while scripts of the players' and the HUD's run.
+	// - The glow of what lies about to be picked up, the sine of eight times the
+	//   viewport's time, which is the texture clock here. That one never goes back,
+	//   so it goes on to where the glow is as it is to be, less than a second.
+	// - The textures that are a loop of pictures: each from its first one.
+	// - The film clock, which shaders can go by (MMFilmTime).
+	typedef UBOOL (*FSeedFn)(const BYTE* Begin, const BYTE* End);
+	static FSeedFn  SetSeed = nullptr;
+	static UBOOL    SeedLooked = 0;
+	static UBOOL    Same = 0;             // this take has it
+	static UBOOL    Fresh = 0;            // and its first picture is still to be drawn
+	static QWORD    Moment = 0;           // what the random numbers are made of
+	static DOUBLE   Shift = 0.0;          // from the level's clock to the take's own
+	static UBOOL    SeekNext = 0;         // a seek is about to be made: its numbers with the next frame,
+	static QWORD    SeekRoll = 0;         // made of this
+	static ULevel*  DrawOf = nullptr;     // a picture is being drawn: the level whose clock is moved for it,
+	static FTime    DrawAt;               // and what it says
+	static ALevelInfo* InfoOf = nullptr;  // the same for the script's copy, from the world's first node
+	static FLOAT    InfoAt = 0.f;         // to its last
+	static UBOOL    WorldDue = 0;
+	static const INT LandedPictures = 8;  // (in the first of them nobody may be looked through yet)
+	static INT      Landed = 0;           // a seek has been made: the light of this many pictures yet begins anew too
+
+	static QWORD Stir(QWORD& S)
+	{
+		S += 0x9E3779B97F4A7C15ull;
+		QWORD Z = S;
+		Z = (Z ^ (Z >> 30)) * 0xBF58476D1CE4E5B9ull;
+		Z = (Z ^ (Z >> 27)) * 0x94D049BB133111EBull;
+		return Z ^ (Z >> 31);
+	}
+
+	static void Roll(QWORD S)
+	{
+		if ( !SeedLooked )
+		{
+			SeedLooked = 1;
+#ifdef _WIN32
+			HMODULE M = GetModuleHandleW(L"Core.dll");
+			SetSeed = M ? (FSeedFn)GetProcAddress(M, "?appSrand@@YAHPEBE0@Z") : nullptr;
+#else
+			SetSeed = (FSeedFn)dlsym(RTLD_DEFAULT, "_Z8appSrandPKhS0_");
+#endif
+		}
+		if ( !SetSeed )
+			return;
+		QWORD Two[2];
+		Two[0] = Stir(S);
+		Two[1] = Stir(S) | 1;
+		SetSeed((const BYTE*)Two, (const BYTE*)(Two + 2));
+	}
+
+	static void Named()
+	{
+		for (TObjectIterator<UClass> It; It; ++It)
+			if (It->ClassUnique < 1 && It->IsChildOf(AActor::StaticClass()))
+				It->ClassUnique = 1;
+	}
+
+	static void Dice(INT Part)
+	{
+		if ( Same && LockStep > 0.0 && GMMInDemo )
+			Roll(Moment * 8 + Part);
+	}
+
+	// The first picture's light. With nothing remembered, Render goes by one line
+	// from each light to where an actor is this moment. A player who has just run
+	// past a box, or his gun, which is drawn from his eyes, would begin the take in
+	// the dark; in play, what reached him a moment ago is still there and fading. So
+	// for that picture a line that is blocked is drawn again to where he was up to
+	// 0.4 seconds before.
+	typedef UBOOL (*FLineFn)(UModel* This, FCheckResult& Hit, AActor* Owner, FVector End, FVector Start, FVector Extent, DWORD Flags);
+	static void**   LineSlot = nullptr;
+	static void*    RealLine = nullptr;
+	static FVector  RunAt[64], RunBy[64];   // the pawns: where they are, and how they move
+	static INT      Runs = 0;
+
+	static UBOOL BackLine(UModel* This, FCheckResult& Hit, AActor* Owner, FVector End, FVector Start, FVector Extent, DWORD Flags)
+	{
+		if ( ((FLineFn)RealLine)(This, Hit, Owner, End, Start, Extent, Flags) )
+			return 1;
+		for ( INT i = 0; i < Runs && !Owner; i++ )
+			if ( (RunAt[i] - Start).SizeSquared() < 120.f * 120.f )
+			{
+				for ( INT k = 1; k <= 4; k++ )
+				{
+					FCheckResult Then(1.f);
+					if ( ((FLineFn)RealLine)(This, Then, Owner, End, Start - RunBy[i] * (0.1f * k), Extent, Flags) )
+						return 1;
+				}
+				break;
+			}
+		return 0;
+	}
+
+	static UBOOL  Poke(void** Slot, void* Value);
+	static void*  EngineExport(const char* WinName, const char* NixName);
+	static void** FindSlot(UObject* Obj, void* Fn);
+
+	static void BackBegin(ULevel* L)
+	{
+		void* Line = EngineExport("?LineCheck@UModel@@UEAAHAEAUFCheckResult@@PEAVAActor@@VFVector@@22K@Z", "_ZN6UModel9LineCheckER12FCheckResultP6AActor7FVectorS4_S4_j");
+		void** Slot = FindSlot(L->Model, Line);
+		if ( !Slot )
+			return;
+		Runs = 0;
+		for ( INT i = 0; i < L->Actors.Num() && Runs < 64; i++ )
+		{
+			APawn* P = Cast<APawn>(L->Actors(i));
+			if ( P && !P->bHidden && P->Velocity.SizeSquared() > 1.f )
+			{
+				RunAt[Runs] = P->Location;
+				RunBy[Runs++] = P->Velocity;
+			}
+		}
+		RealLine = Line;
+		if ( Runs && Poke(Slot, (void*)BackLine) )
+			LineSlot = Slot;
+	}
+
+	static void WorldBegin()
+	{
+		if ( !WorldDue || !DrawOf )
+			return;
+		WorldDue = 0;
+		InfoOf = DrawOf->GetLevelInfo();
+		InfoAt = InfoOf->TimeSeconds;
+		InfoOf->TimeSeconds = (FLOAT)(InfoAt + Shift);
+	}
+
+	// Render has marked what it drew with the time: zones, and the marks on the
+	// walls, which go once they have not been seen for a while.
+	static void WorldEnd()
+	{
+		if ( !InfoOf )
+			return;
+		const FLOAT Seen = InfoOf->TimeSeconds;
+		InfoOf->TimeSeconds = InfoAt;
+		InfoOf = nullptr;
+		if ( !DrawOf || Seen == InfoAt )
+			return;
+		for ( INT i = 0; i < DrawOf->Actors.Num(); i++ )
+		{
+			ADecal* D = Cast<ADecal>(DrawOf->Actors(i));
+			if ( D && D->LastRenderedTime == Seen )
+				D->LastRenderedTime = InfoAt;
+		}
+		for ( INT i = 0; DrawOf->Model && i < FBspNode::MAX_ZONES; i++ )
+			if ( DrawOf->Model->Zones[i].LastRenderTime == Seen )
+				DrawOf->Model->Zones[i].LastRenderTime = InfoAt;
+	}
+
+	static void DrawEnd()
+	{
+		WorldEnd();
+		WorldDue = 0;
+		if ( LineSlot )
+			Poke(LineSlot, RealLine);
+		LineSlot = nullptr;
+		if ( DrawOf )
+			DrawOf->TimeSeconds = DrawAt;
+		DrawOf = nullptr;
+	}
+
+	static void DrawBegin(UViewport* V)
+	{
+		DrawEnd();
+		// (While the game runs slower than Min Desired Framerate, players' models
+		// are drawn coarser. Not in a take, nor in the paused demo it starts from.)
+		ALevelInfo* Info = V && V->Actor ? V->Actor->Level : nullptr;
+		if ( Info && GMMInDemo && (LockStep > 0.0 || Info->Pauser.Len()) )
+			Info->bDropDetail = Info->bAggressiveLOD = 0;
+		ULevel* L = V && V->Actor ? V->Actor->GetLevel() : nullptr;
+		if ( !GMMInDemo || !L )
+			return;
+		const UBOOL bTake = Same && LockStep > 0.0;
+		if ( bTake ? Fresh : Landed > 0 )
+		{
+			if ( bTake || Landed == LandedPictures )
+			{
+				GCache.Flush(CID_ActorLightCache, 0xFF);
+				V->FrameCount = (V->FrameCount + 15) & ~15;
+			}
+			Landed = bTake ? 0 : Landed - 1;
+			Fresh = 0;
+			BackBegin(L);
+		}
+		if ( !bTake )
+			return;
+		Dice(2);
+		DrawOf = L;
+		DrawAt = L->TimeSeconds;
+		L->TimeSeconds = FTime(DrawAt.GetDouble() + Shift);
+		WorldDue = 1;
+	}
+
 	static void HookTick(UEngine* This, FLOAT DeltaTime)
 	{
+		UGameEngine* Game = Cast<UGameEngine>(This);
+		DrawEnd();
+		MMPlayersBack(Game ? Game->GLevel : nullptr);   // (the players moved for the last picture: MM_Players.cpp)
 		if (LockStep <= 0.0)
 			DeltaTime = DemoStartStep(This, DeltaTime);
 		if (LockStep > 0.0)
@@ -229,7 +445,12 @@ namespace MMTime
 			DeltaTime = (FLOAT)LockStep;
 			LockedFrames++;
 			TexPending += LockStep * TexRate;
+			FilmPending += LockStep * FilmRate;
+			Dice(0);
 		}
+		else if (SeekNext)
+			Roll(SeekRoll);
+		SeekNext = 0;
 		((FTickFn)RealTick)(This, DeltaTime);
 	}
 
@@ -333,6 +554,33 @@ namespace MMTime
 	}
 }
 
+// Seconds of film gone by: real time, and in a take the video's.
+DOUBLE MMFilmTime()
+{
+	return MMTime::FilmTime;
+}
+
+// What UTexture::Tick is told the time is, for the textures that have no
+// frame rate (MMTexAnim).
+DOUBLE MMTexClock()
+{
+	return appFmod(Max(MMTime::TexTime, 0.0), 100.0);
+}
+
+// For the hooks of other files.
+void* MMEngineExport(const char* WinName, const char* NixName)
+{
+	return MMTime::EngineExport(WinName, NixName);
+}
+void** MMFindSlot(UObject* Obj, void* Fn)
+{
+	return MMTime::FindSlot(Obj, Fn);
+}
+UBOOL MMPokeSlot(void** Slot, void* Value)
+{
+	return MMTime::Poke(Slot, Value);
+}
+
 /*-----------------------------------------------------------------------------
 	Device side.
 -----------------------------------------------------------------------------*/
@@ -351,7 +599,7 @@ UBOOL MMRenderClockOn();
 
 static UBOOL MMTimeNetGame();
 
-void MM_DEVICE::MMTimeSetup()
+void UOpenGLRenderDevice::MMTimeSetup()
 {
 	if (MMTimeNetGame())
 		return;
@@ -586,13 +834,45 @@ namespace MMTexAnim
 UBOOL GMMInDemo = 0;     // a demo is being played (this frame)
 UBOOL GMMOnline = 0;
 
-// Whether V shows a demo being played back.
+// Whether V shows a demo being played back: its level is fed by a demo file
+// (the connection a demo that is recorded does not have), and has no net
+// driver, which a level has that is played on a server or hosted. Both are the
+// engine's own, set where it makes the level; no script or setting reaches them.
 UBOOL MMDemoPlaying(UViewport* V)
 {
-	if ( GIsEditor || !V || !V->Actor || !V->Actor->XLevel )
+	if ( GIsEditor || !V || !V->Actor || !V->Actor->XLevel || V->Actor->XLevel->NetDriver )
 		return 0;
 	UDemoRecDriver* D = V->Actor->XLevel->DemoRecDriver ? Cast<UDemoRecDriver>(V->Actor->XLevel->DemoRecDriver) : nullptr;
 	return D && D->ServerConnection;
+}
+
+// Whether V shows a level played here and by nobody else: no net driver - which
+// one has that is played on a server or hosted, and which no script or setting
+// reaches -, no demo played in it, and by its own account a game of its own.
+UBOOL MMAlone(UViewport* V)
+{
+	if ( GIsEditor || !V || !V->Actor || !V->Actor->XLevel || V->Actor->XLevel->NetDriver || MMDemoPlaying(V) )
+		return 0;
+	const ALevelInfo* Info = V->Actor->XLevel->GetLevelInfo();
+	return Info && Info->NetMode == NM_Standalone;
+}
+
+// A picture is about to be drawn, with everything of ours for it done, or has been.
+void MMTakeDraw(UViewport* V, UBOOL Begin)
+{
+	if ( Begin )
+		MMTime::DrawBegin(V);
+	else
+		MMTime::DrawEnd();
+}
+
+// The world of that picture: its first node, and its end.
+void MMTakeWorld(UBOOL Begin)
+{
+	if ( Begin )
+		MMTime::WorldBegin();
+	else
+		MMTime::WorldEnd();
 }
 
 void MMWhere(UViewport* V)
@@ -605,13 +885,22 @@ void MMWhere(UViewport* V)
 // "The demo lock").
 UBOOL MMFilmCommand(const TCHAR* Cmd)
 {
-	static const TCHAR* Names[] = { TEXT("MOVIEWIRE"), TEXT("MOVIEMATTE"), TEXT("MOVIEFILL"), TEXT("MOVIEDEPTH"), TEXT("MOVIEXRAY"), TEXT("MOVIEACCUM"), TEXT("MOVIERES") };
-	while ( *Cmd == ' ' )
+	static const TCHAR* Names[] = { TEXT("MOVIEMATTE"), TEXT("MOVIECLEAN"), TEXT("MOVIEFILL"), TEXT("MOVIEDEPTH"), TEXT("MOVIEXRAY"), TEXT("MOVIEACCUM"), TEXT("MOVIERES"), TEXT("MOVIESHADER"), TEXT("MOVIEPLAYERS"), TEXT("MOVIEPOSES"), TEXT("MOVIEFADES"), TEXT("MOVIEASIDE"), TEXT("MOVIEDICE") };
+	while ( *Cmd == ' ' || *Cmd == '\t' )
 		Cmd++;
 	for ( INT i = 0; i < ARRAY_COUNT(Names); i++ )
 		if ( appStrnicmp(Cmd, Names[i], appStrlen(Names[i])) == 0 )
 			return 1;
 	return 0;
+}
+
+// Custom shaders are the one of them that a level of one's own has as well
+// (MMAlone).
+UBOOL MMShaderCommand(const TCHAR* Cmd)
+{
+	while ( *Cmd == ' ' || *Cmd == '\t' )
+		Cmd++;
+	return appStrnicmp(Cmd, TEXT("MOVIESHADER"), 11) == 0;
 }
 
 /*-----------------------------------------------------------------------------
@@ -633,7 +922,7 @@ UBOOL MMFilmCommand(const TCHAR* Cmd)
 	when the menu closes with the pause still on.
 -----------------------------------------------------------------------------*/
 
-void MM_DEVICE::MMPauseMouseFrame()
+void UOpenGLRenderDevice::MMPauseMouseFrame()
 {
 	static INT   Frames = 0;     // frames in a row the mouse was wanted through a pause
 	static UBOOL Held = 0;       // taken here, and not let go since
@@ -670,25 +959,32 @@ void MM_DEVICE::MMPauseMouseFrame()
 }
 
 // In a net game nothing of the game's own code is changed: the engine's
-// tick, UTexture::Tick and Render.dll's clock are put back as they were,
-// and the take clock is let go. True while that is so.
+// tick, UTexture::Tick, Render.dll's clock and its calls of DrawMesh and
+// DrawActorSprite are put back as they were, and the take clock is let go.
+// (The one exception: Brighter Pawns and bloom need the calls of DrawMesh,
+// MM_ActorHook.cpp, and take them again.) True while that is so.
 static UBOOL MMTimeNetGame()
 {
+	static UBOOL bWas = 0;
+	const UBOOL bNew = GMMOnline && !bWas;
+	bWas = GMMOnline;
 	if (!GMMOnline)
 		return 0;
+	if (bNew)
+		MMActorHookUninstall();
 	MMTime::Uninstall();
 	MMTexAnim::Uninstall();
 	if (MMRenderClockOn())
 		MMRenderClockSet(0);
 	MMTime::LockStep = MMTime::LockFPS = 0.0;
 	MMTime::TakePace = 0.0;
-	MMTime::TexRate = 1.0;
+	MMTime::TexRate = MMTime::FilmRate = 1.0;
 	return 1;
 }
 
 // As a frame starts to be drawn: the viewport's time stamp, which animated
 // textures go by, becomes the texture clock's (see the top).
-void MM_DEVICE::MMTimeTexture()
+void UOpenGLRenderDevice::MMTimeTexture()
 {
 	if (!Viewport)
 		return;
@@ -706,10 +1002,11 @@ void MM_DEVICE::MMTimeTexture()
 	{
 		// (TexturesFollowGameSpeed: at the game's speed - slow motion
 		// slows them too - so slowed play recorded and sped up again shows
-		// them at their own speed)
+		// them at their own speed. A paused demo stands still altogether, as
+		// it does in a take)
 		DOUBLE Rate = 1.0;
 		if (TexturesFollowGameSpeed && Viewport->Actor && Viewport->Actor->Level)
-			Rate = Clamp<DOUBLE>(Viewport->Actor->Level->TimeDilation, 0.0, 100.0);
+			Rate = (GMMInDemo && Viewport->Actor->Level->Pauser.Len()) ? 0.0 : Clamp<DOUBLE>(Viewport->Actor->Level->TimeDilation, 0.0, 100.0);
 		MMTime::TexTime += (Real - MMTime::TexReal) * Rate;
 	}
 	// The render clock (see MMRenderClock): the texture clock's step, but
@@ -724,12 +1021,12 @@ void MM_DEVICE::MMTimeTexture()
 		else if (!Paused || MMTime::LockStep > 0.0)
 			MMTime::RenderTime += Step;
 	}
+	MMTime::FilmTime += (MMTime::LockStep > 0.0) ? MMTime::FilmPending : Clamp<DOUBLE>(Real - MMTime::TexReal, 0.0, 0.5);
 	MMTime::TexReal = Real;
-	MMTime::TexPending = 0.0;
+	MMTime::TexPending = MMTime::FilmPending = 0.0;
 	Viewport->CurrentTime = FTime(MMTime::TexTime);
 }
 
-#ifndef MMD3D11
 /*-----------------------------------------------------------------------------
 	The frame queue. An OpenGL driver lets the game run ahead of the graphics
 	card, often two or three frames, and every frame waiting in that queue is
@@ -774,7 +1071,7 @@ namespace MMQueue
 	}
 }
 
-void MM_DEVICE::MMQueueAfterSwap()
+void UOpenGLRenderDevice::MMQueueAfterSwap()
 {
 	using namespace MMQueue;
 	const INT Depth = Clamp(MaxFramesQueued, 0, 2);
@@ -807,7 +1104,6 @@ void MM_DEVICE::MMQueueAfterSwap()
 	GMMQueueLastWait = MMTime::Now() - T0;
 	Note(GMMQueueLastWait);
 }
-#endif
 
 /*-----------------------------------------------------------------------------
 	How frames reach the screen, said in the log whenever it changes; and
@@ -832,19 +1128,14 @@ namespace MMPresent
 	static INT     Yaw0 = 0;
 }
 
-void MM_DEVICE::MMPresentFrame()
+void UOpenGLRenderDevice::MMPresentFrame()
 {
 	using namespace MMPresent;
 	if (GIsEditor || !Viewport)
 		return;
 
-#ifdef MMD3D11
-	FString Now = FString::Printf(TEXT("%ls: SwapInterval %d (0 = no vsync), frame limit %.2f, %ls"), MM_LOG,
-		SwapInterval, FrameLimit, Viewport->IsFullscreen() ? TEXT("fullscreen") : TEXT("windowed"));
-#else
 	FString Now = FString::Printf(TEXT("%ls: frames reach the screen through %s; SwapInterval %d (0 = no vsync), MaxFramesQueued %d, frame limit %.2f, %s"), MM_LOG,
 		MMPresentDXGI() ? TEXT("a DXGI swap chain") : TEXT("OpenGL's SwapBuffers"), SwapInterval, Clamp(MaxFramesQueued, 0, 2), FrameLimit, Viewport->IsFullscreen() ? TEXT("fullscreen") : TEXT("windowed"));
-#endif
 	if (Now != Said)
 	{
 		Said = Now;
@@ -921,10 +1212,8 @@ void MM_DEVICE::MMPresentFrame()
 	if (Phase == 1 && T - PhaseStart >= 3.0)
 	{
 		MMTime::StatCount = MMTime::StatHead = 0;
-#ifndef MMD3D11
 		MMQueue::WaitCount = MMQueue::WaitHead = 0;
 		MMPresentStatsReset();
-#endif
 		Phase = 2;
 		PhaseStart = T;
 	}
@@ -943,7 +1232,7 @@ UBOOL MMTimeUnpaced()
 	return MMTime::Hooked && MMTime::LockStep > 0.0 && MMTime::TakePace <= 0.0;
 }
 
-void MM_DEVICE::MMTimePace()
+void UOpenGLRenderDevice::MMTimePace()
 {
 	MMTimeSetup();
 	// (in a net game without the hook: the renderer paces, and the game's own
@@ -967,11 +1256,7 @@ void MM_DEVICE::MMTimePace()
 		// Have the frame finished before waiting, so what is held is the
 		// finished picture: the swap then only shows it. (Left to the swap,
 		// the driver may still be drawing after the wait, by an uneven amount.)
-#ifdef MMD3D11
-		MMGpuFinish();
-#else
 		FOpenGLBase::glFinish();
-#endif
 		MMTime::Pace(Clamp<DOUBLE>(FrameLimit, 1.0, 1000.0));
 	}
 	else
@@ -979,8 +1264,10 @@ void MM_DEVICE::MMTimePace()
 	MMTime::NoteSwap();
 }
 
-void MM_DEVICE::MMTimeExit()
+void UOpenGLRenderDevice::MMTimeExit()
 {
+	MMPlayersBack(Viewport && Viewport->Actor ? Viewport->Actor->XLevel : nullptr);   // (what the hook would have done)
+	MMPosesExit();
 	MMTime::Uninstall();
 	MMTexAnim::Uninstall();
 	// Render.dll's calls to DrawMesh back as they were (MM_ActorHook.cpp)
@@ -993,7 +1280,7 @@ void MM_DEVICE::MMTimeExit()
 // MOVIECLOCK <fps>   lock the world to 1/fps per frame (0 = back to real time)
 // MOVIECLOCK         say what it is doing
 // MOVIELIMIT <fps>   set the paced limiter (0 = off); same as FrameLimit in the settings
-UBOOL MM_DEVICE::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
+UBOOL UOpenGLRenderDevice::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 {
 	// MOVIERENDERER: which renderer this is, by its class
 	// ("MMOpenGL.MMOpenGLRenderDevice"), for the mod's settings
@@ -1016,15 +1303,124 @@ UBOOL MM_DEVICE::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		Ar.Logf(TEXT("%ls: take pace %f"), MM_LOG, MMTime::TakePace);
 		return 1;
 	}
-	// MOVIETEXRATE <r>: while the clock is locked, textures animate r seconds
-	// per second of the take (its playback speed: 0.5 in half-speed slow motion).
+	// MOVIETEXRATE <r> [FILM=<f>]: while the clock is locked, textures animate r
+	// seconds per second of the take (its playback speed: 0.5 in half-speed slow
+	// motion). f: seconds of the video a locked second is (less than 1 for the
+	// several pictures of one frame with motion blur, 0 while the take holds).
 	if (ParseCommand(&Cmd, TEXT("MOVIETEXRATE")))
 	{
 		while (*Cmd == ' ')
 			Cmd++;
 		if (*Cmd)
 			MMTime::TexRate = Clamp<DOUBLE>(appAtof(Cmd), 0.0, 100.0);
+		{
+			FLOAT Film = 1.0f;
+			Parse(Cmd, TEXT("FILM="), Film);
+			MMTime::FilmRate = Clamp<DOUBLE>(Film, 0.0, 1.0);
+		}
 		Ar.Logf(TEXT("%ls: texture rate %f"), MM_LOG, MMTime::TexRate);
+		return 1;
+	}
+	// MOVIELEVELTIME KEEP|BACK: a take moves the level on by a frame's step
+	// and then has the demo manager read the demo to the same moment, which
+	// moves the level's clock on by what was read once more: anything that
+	// goes by Level.TimeSeconds (a mod's own animations and smoothing,
+	// panning surfaces) ran at twice its speed in a take. The clock is noted
+	// before the read and put back after it. Only while the take clock is
+	// locked, which it never is in a net game.
+	if (ParseCommand(&Cmd, TEXT("MOVIELEVELTIME")))
+	{
+		ULevel* Level = (Viewport && Viewport->Actor) ? Viewport->Actor->GetLevel() : nullptr;
+		if (!Level || MMTime::LockStep <= 0.0 || GMMOnline)
+		{
+			MMTime::LevelOf = nullptr;
+			Ar.Logf(TEXT("%ls: level time left alone (no take clock)"), MM_LOG);
+			return 1;
+		}
+		if (ParseCommand(&Cmd, TEXT("KEEP")))
+		{
+			MMTime::LevelOf = Level;
+			MMTime::LevelAt = Level->TimeSeconds;
+		}
+		else if (ParseCommand(&Cmd, TEXT("BACK")) && MMTime::LevelOf == Level)
+		{
+			MMTime::LevelOf = nullptr;
+			Level->TimeSeconds = MMTime::LevelAt;
+			Level->GetLevelInfo()->TimeSeconds = MMTime::LevelAt.GetFloat();
+		}
+		Ar.Logf(TEXT("%ls: level time %f"), MM_LOG, Level->TimeSeconds.GetFloat());
+		return 1;
+	}
+	// MOVIEDICE START <moment> CLOCK=<seconds>   a take begins (see "The same take
+	// twice"): all that is to be the same in every take of this moment starts
+	// from it, the clock the pictures are drawn by from CLOCK
+	// MOVIEDICE <moment> [n]   its next step: the demo is about to be read to that
+	// moment, or stands there and the world goes on without it for the n-th step
+	// MOVIEDICE AGAIN   in the update of a take's level, after the map's own actors
+	// MOVIEDICE SEEK [<moment> [AGAIN]]   outside a take, a step of a seek; without
+	// a moment, before its first
+	// MOVIEDICE SEEK <moment> NEXT   a seek of udemo's is about to be made, in this
+	// frame or as the next one begins
+	if (ParseCommand(&Cmd, TEXT("MOVIEDICE")))
+	{
+		if (ParseCommand(&Cmd, TEXT("AGAIN")))
+		{
+			MMTime::Dice(3);
+			return 1;
+		}
+		if (ParseCommand(&Cmd, TEXT("SEEK")))
+		{
+			TCHAR* Rest = nullptr;
+			const QWORD To = (QWORD)Max<INT>(appStrtoi(Cmd, &Rest, 10), 0);
+			const TCHAR* Then = Rest;
+			if (!GMMInDemo || MMTime::LockStep > 0.0)
+				return 1;
+			if (Rest == Cmd)
+			{
+				MMTime::Named();
+				return 1;
+			}
+			const UBOOL Again = Then && ParseCommand(&Then, TEXT("AGAIN"));
+			MMTime::Landed = MMTime::LandedPictures;
+			MMTime::SeekRoll = (To << 19) + (Again ? 5 : 4);
+			MMTime::SeekNext = Then && ParseCommand(&Then, TEXT("NEXT"));
+			MMTime::Roll(MMTime::SeekRoll);
+			return 1;
+		}
+		ULevel* Level = (Viewport && Viewport->Actor) ? Viewport->Actor->GetLevel() : nullptr;
+		const UBOOL Begins = ParseCommand(&Cmd, TEXT("START"));
+		if (!Level || MMTime::LockStep <= 0.0)
+			return 1;
+		TCHAR* Rest = nullptr;
+		const QWORD At = (QWORD)Max<INT>(appStrtoi(Cmd, &Rest, 10), 0);
+		MMTime::Moment = At << 16;
+		if (Begins)
+		{
+			FLOAT Clock = 0.f;
+			Parse(Cmd, TEXT("CLOCK="), Clock);
+			MMTime::Same = MMTime::Fresh = 1;
+			MMTime::Shift = (DOUBLE)Clock - Level->TimeSeconds.GetDouble();
+			if (MMTime::TexTime >= 0.0)
+			{
+				const DOUBLE Glow = 0.78539816339744831;   // (a turn of the sine)
+				DOUBLE On = appFmod(Clock - MMTime::TexTime, Glow);
+				if (On < 0.0)
+					On += Glow;
+				MMTime::TexTime += On;
+				for (TObjectIterator<UTexture> It; It; ++It)
+					if (It->AnimNext)
+					{
+						It->AnimCur = nullptr;
+						It->Accumulator = 0.f;
+						It->LastUpdateTime = FTime(MMTime::TexTime);
+					}
+			}
+			MMTime::FilmTime = Clock;
+			MMTime::Named();
+		}
+		else if (Rest)
+			MMTime::Moment += (QWORD)Max<INT>(appStrtoi(Rest, nullptr, 10), 0);
+		MMTime::Dice(1);
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("MOVIECLOCK")))
@@ -1047,11 +1443,12 @@ UBOOL MM_DEVICE::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			}
 			if (Fps <= 0.0)
 			{
-				MMTime::TexRate = 1.0;
+				MMTime::TexRate = MMTime::FilmRate = 1.0;
 				MMTime::TakePace = 0.0;
 			}
 			MMTime::LockFPS  = (Fps > 0.0) ? Fps : 0.0;
 			MMTime::LockStep = (Fps > 0.0) ? 1.0 / Fps : 0.0;
+			MMTime::Same = MMTime::Fresh = 0;
 			if (Fps > 0.0)
 				MMTime::LockedFrames = 0;   // counted from each lock; kept after unlocking to report
 			MMTime::Next = 0.0;
@@ -1067,10 +1464,8 @@ UBOOL MM_DEVICE::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		if (ParseCommand(&Cmd, TEXT("RESET")))
 		{
 			MMTime::StatCount = MMTime::StatHead = 0;
-#ifndef MMD3D11
 			MMQueue::WaitCount = MMQueue::WaitHead = 0;
 			MMPresentStatsReset();
-#endif
 			Say(Ar, FString::Printf(TEXT("%ls: frame stats cleared"), MM_LOG));
 			return 1;
 		}
@@ -1095,7 +1490,6 @@ UBOOL MM_DEVICE::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 			Var += (V[i] - Mean) * (V[i] - Mean);
 		Say(Ar, FString::Printf(TEXT("%ls: last %d frames: mean %.3f ms (%.2f fps), spread %.3f ms, 1%% %.3f, 50%% %.3f, 99%% %.3f, longest %.3f ms (limit %.2f)"), MM_LOG,
 			N, Mean, 1000.0 / Mean, appSqrt(Var / N), V[N / 100], V[N / 2], V[N * 99 / 100], V[N - 1], FrameLimit));
-#ifndef MMD3D11
 		// the frame-queue limit's waits, while it is on
 		const INT QN = MMQueue::WaitCount;
 		if (QN >= 10)
@@ -1111,7 +1505,6 @@ UBOOL MM_DEVICE::MMTimeExec(const TCHAR* Cmd, FOutputDevice& Ar)
 				Clamp(MaxFramesQueued, 0, 2), QN, QSum / QN, V[QN / 2], V[QN * 99 / 100], V[QN - 1]));
 		}
 		MMPresentStats(Ar);
-#endif
 		return 1;
 	}
 	if (ParseCommand(&Cmd, TEXT("MOVIELIMIT")))

@@ -112,12 +112,15 @@ game.
 Source and credits
 ------------------
 The source is in the UTMovieMaker source download, in MMOpenAL. It is
-OldUnreal's ALAudio from the 469f SDK, with UTMovieMaker's parts marked
-"MMOpenAL"; the new files are Src\MM_AudioCapture.cpp and
-Src\MM_HrtfData.cpp (the HRTF sets, made by tools/make_hrtf.py from OpenAL
-Soft's built-in set). REVIEW.txt lists every command and setting it adds.
+OldUnreal's ALAudio from the 469f SDK, with the ALAudio fixes of
+469f-rc8 and UTMovieMaker's parts marked "MMOpenAL"; the new files are
+Src\MM_AudioCapture.cpp and Src\MM_HrtfData.cpp (the HRTF sets, made by
+tools/make_hrtf.py from OpenAL Soft's built-in set). REVIEW.txt lists every
+command and setting it adds.
 Windows: built with clang-cl 20 and lld-link against the 469f SDK
 (build/build_windows_x64.sh). Linux: built with GCC 12 on Ubuntu 22.04
 against the game's own libraries (build/build_linux_x64.sh).
 ALAudio is OldUnreal's, under the terms of the UT 469 SDK. OpenAL Soft is
 by Chris Robinson and contributors.
+
+UTMovieMaker's changes in MMOpenAL were created with AI assist.

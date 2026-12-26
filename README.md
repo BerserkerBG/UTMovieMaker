@@ -16,25 +16,32 @@ even at settings your PC couldn't play in real time.
   and mixed together with the footage.
 - **Frame-exact filming in demos:** record the same moment again and get
   identical frames every time.
-- **Render passes for compositing:** record multiple passes
+- **Record passes for compositing:** record multiple passes
   <ins>all at once</ins>, in a single playback, instead of replaying the demo
-  for each one - Alpha matte, Depth map and Clean plate.
+  for each one - Alpha matte, Depth map, Clean plate and your custom shaders,
+  together or each on its own.
 - **Cinematography:** real film-style motion blur that blends many pictures
   across a camera shutter. Full colour grading, shown live as you adjust it.
-  Layered bloom with up to three layers of glow.
 - **Demo tools:** film at any resolution, rendered natively at that size
   rather than upscaled from your screen, so you can film true 4K on a 1080p
-  monitor. Smooth out the jittery view of the player who recorded the demo
-  with a custom demo smoother. Supports creative in-game effects such as
-  X-Ray, Wireframe and Echoes.
+  monitor. Smooth out the jittery movement of the players in a demo, and
+  their animations in slow motion, with a custom demo smoother. Supports
+  creative in-game effects such as X-Ray and Echoes. World float holds a demo
+  just before its end with the world still running, so you can keep looking
+  around and filming.
+- **Custom shaders:** bloom in layers, the world as a wireframe with flat
+  shading, shockwaves at every explosion, a cinematic look, screen shake, your
+  own sky, and replacing meshes, players and textures, in demos and offline.
+  Add your own, each gets its own settings window. A shader can use the depth,
+  the camera and where the shots, hits and players are.
 - **Live recording:** record your games live as you play, encoded on your
   graphics card so the game keeps running smoothly.
 - **Batch mode:** record a whole list of demos unattended, one after another.
   Each recording can start and stop at a set moment.
 - **Custom renderer (MMOpenGL):** improved visuals, exposure and contrast,
-  colour correction adjustments, advanced bloom system, pawn brightness
-  control, high mesh detail, smooth frame limiter. Built on OldUnreal's
-  OpenGL renderer.
+  colour correction adjustments, pawn brightness control, high mesh detail,
+  smooth frame limiter.
+  Built on OldUnreal's OpenGL renderer.
 - **Custom audio driver (MMOpenAL):** richer sound, 3D headphone audio,
   improved directional sounds, true stereo music and many more sound
   adjustments and improvements. Built on OldUnreal's OpenAL driver.
@@ -53,13 +60,25 @@ cannot load MMOpenGL and MMOpenAL.
    Windows or Linux.
 2. Extract all files in your `UnrealTournament/System` folder.
 3. Start the game. In Preferences, select **MMOpenGL** as the renderer and
-   **MMOpenAL** as the audio driver, then restart the game.
+   **MMOpenAL** as the audio driver, then restart the game. In the list of
+   renderers the game shows when it starts, tick **Show all devices** to see
+   MMOpenGL.
 4. Open UTMovieMaker from the **Mod** menu.
 
 UTMovieMaker comes with its own renderer and audio driver. Please make sure
 your client has both of them running in order for UTMovieMaker to work.
 
 The full UTMovieMaker guide is in [UTMovieMaker_Readme.txt](UTMovieMaker_Readme.txt).
+
+## Works with
+
+- **[BersCam](https://github.com/BerserkerBG/BersCam)** - camera paths for
+  demos. Its path is on UTMovieMaker's timeline with buttons that play it, a
+  recording can stop where the path ends, and its markers, HUD and messages
+  stay on your screen but out of your footage.
+- **[BersWeapons](https://github.com/BerserkerBG/BersWeapons)** - your own
+  weapon models, positions and weapon sway in first person, in games and in
+  demos. A recording shows the weapons just as you see them.
 
 ## Batch mode and scripting
 
@@ -70,7 +89,7 @@ Batch mode records a list of demos unattended: set up the jobs in
 A job can run console commands before it records, for example to change a
 setting just for that recording:
 
-    Commands[0]=set MMOpenGL.MMOpenGLRenderDevice BloomOn 1
+    Commands[0]=set MMOpenGL.MMOpenGLRenderDevice SSAAFactor 2
 
 Every console command and setting the renderer and the audio driver add is
 listed in [MMOpenGL/REVIEW.txt](MMOpenGL/REVIEW.txt) and
@@ -95,8 +114,8 @@ are built, is in [BUILDING.md](BUILDING.md).
 
 ## Credits
 
-**UTMovieMaker:** Berserker - vibecoded mod, and the movie-making
-modifications in MMOpenGL and MMOpenAL.
+**UTMovieMaker** by Berserker, with the movie-making modifications in MMOpenGL
+and MMOpenAL.
 
 **Xclusive** - UdemoMR, a proof of concept that recorded demos frame by frame
 and ultimately became the inspiration for UTMovieMaker.
@@ -116,5 +135,7 @@ Valenzuela.
 
 **Third-party:** FFmpeg (video files), OpenAL Soft (sound, as shipped with
 UT 469), Ogg/Vorbis (Xiph.org), KissFFT, fpng, QOI, stb_image and tinyexr
-(image saving and sky images), GLM, nv-codec-headers, the AMF headers and
-libva (maths, NVIDIA, AMD and VA-API video encoding).
+(image saving, the sky and custom shaders' pictures), GLM, nv-codec-headers,
+the AMF headers and libva (maths, NVIDIA, AMD and VA-API video encoding).
+
+⚠️ This mod is AI assisted.

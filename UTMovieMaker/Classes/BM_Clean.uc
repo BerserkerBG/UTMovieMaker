@@ -25,7 +25,6 @@ var Actor Hidden[2048];         // what was given DT_None for this frame,
 var EDrawType RealDraw[2048];   // and its own DrawType
 var int NumHidden;
 var string Sent;                // what the renderer was told last (nothing is said while it stays off)
-var int Removed;                // how many were left out of the last clean frame (for Status)
 
 // Once a frame, from BM_Core, after Matte.
 function Frame()
@@ -44,7 +43,6 @@ function Frame()
 	if (!bWant)
 		return;
 	HideAll();
-	Removed = NumHidden;
 }
 
 // Every actor the tab removes, not drawn in the frame about to be drawn.
@@ -161,20 +159,6 @@ function Restore()
 			A.DrawType = RealDraw[i];
 	}
 	NumHidden = 0;
-}
-
-// What the Clean Plate tab says under its Enable box.
-function string Status()
-{
-	if (Core.Spec == None)
-		return "No demo is playing.";
-	if (class'BM_PassSettings'.default.bInTake)
-		return "A take with passes: the Clean Plate pass decides.";
-	if (!class'BM_CleanSettings'.default.bEnabled)
-		return "A demo is playing. Clean Plate is off.";
-	if (!bOn)
-		return "Clean Plate is starting.";
-	return "Clean Plate is on:" @ Removed @ "actors left out.";
 }
 
 function TurnOff()

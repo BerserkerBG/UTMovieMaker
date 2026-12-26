@@ -53,7 +53,7 @@ struct FGlobalRender_UBO
 	FPlane    GradeB;           // grade: white balance R, G, B, -
 	FPlane    GradeC;           // grade: -, -, vibrance, -
 	FPlane    WireColor;        // flat colour override; w selects the mode (see the shader writer)
-	FPlane    BloomA;           // view: z = 0 final, 1 glow alone, 2 split
+	FPlane    WireLook[8];      // what a wireframe's surfaces go by (MM_Wire.cpp)
 
 	static const ANSICHAR* GLSL_Struct();
 	static constexpr GLsizeiptr GLSL_Size();
@@ -172,7 +172,7 @@ R"(layout(std140) uniform GlobalRender
     vec4 GradeB;
     vec4 GradeC;
     vec4 WireColor;
-    vec4 BloomA;
+    vec4 WireLook[8];
 };
 )";
 }

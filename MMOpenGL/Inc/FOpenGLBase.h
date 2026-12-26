@@ -169,6 +169,8 @@
 	GLEntry(PFNGLUNIFORM1IPROC,glUniform1i) \
 	GLEntry(PFNGLUNIFORM1FPROC,glUniform1f) \
 	GLEntry(PFNGLUNIFORM1UIPROC,glUniform1ui) \
+	GLEntry(PFNGLUNIFORM2FPROC,glUniform2f) /*MMOpenGL: a custom shader's settings*/ \
+	GLEntry(PFNGLUNIFORM3FPROC,glUniform3f) \
 	GLEntry(PFNGLUNIFORM2UIPROC,glUniform2ui) \
 	GLEntry(PFNGLUNIFORM4FPROC,glUniform4f) \
 	GLEntry(PFNGLUNIFORM4FVPROC,glUniform4fv) \

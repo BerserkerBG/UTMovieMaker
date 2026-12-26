@@ -44,7 +44,7 @@ namespace MMGpuBlur
 		FLOAT  WSum;
 		UBOOL  Alpha;   // its alpha added up too (Alpha cutout)
 	};
-	static FSum   Sums[16];
+	static FSum   Sums[MM_MAX_PASSES];
 	static INT    NumSums = 0;
 	static GLuint ProgAdd = 0, ProgAvg = 0, Vao = 0, TabTex = 0;
 	static GLint  AddSrc = -1, AddTab = -1, AddK = -1, AddC = -1;
@@ -75,7 +75,7 @@ namespace MMGpuBlur
 		FLOAT  Last;          // what the picture before had (-1: nothing yet)
 		FLOAT  Gap, LastGap;  // the GAP= the picture asked for came with; the one Last came with
 	};
-	static FMotionRead Reads[16];
+	static FMotionRead Reads[MM_MAX_PASSES];
 	static INT NumReads = 0;
 	static GLint  VLay = -1, VDep = -1, VAct = -1, VCO = -1, VCX = -1, VCY = -1, VCZ = -1, VPO = -1, VPX = -1, VPY = -1, VPZ = -1, VCV = -1, VPV = -1, VPr = -1, VSz = -1, VNF = -1;
 	static GLint  TVel = -1, TK = -1, NTile = -1, NK = -1;
@@ -300,7 +300,7 @@ namespace MMGpuBlur
 		"uniform sampler2D Vel;\n"
 		"uniform sampler2D Nbr;\n"
 		"uniform vec4 K;\n"
-		"uniform vec4 Sz;   // the size; z 1: alpha added up too\n"
+		"uniform vec4 Sz;   // the size; z 1: alpha added up too; w places looked at for each pixel of motion, by two\n"
 		"out vec4 Out;\n"
 		"int Idx(float v) { return clamp(int(v * 255.0 + 0.5), 0, 255); }\n"
 		"vec3 Light(ivec2 q)\n"
@@ -326,17 +326,18 @@ namespace MMGpuBlur
 		"    if (ln < 0.5) { Out = vec4(cX * K.x, aX * K.x); return; }\n"
 		"    vec4 VX = texelFetch(Vel, X, 0);\n"
 		"    float lx = max(length(Lim(VX.xy * K.z)), 0.5);\n"
-		"    int S = clamp(int(ceil(ln * 2.0)) + 1, 3, 2 * int(K.w) + 1);\n"
+		"    int S = clamp(int(ceil(ln * Sz.w)) + 1, 3, int(Sz.w) * int(K.w) + 1);\n"
 		"    if ((S & 1) == 0) S++;\n"
-		"    float W = 1.0 / lx;\n"
+		"    float W = 0.5 * Sz.w / lx;\n"
 		"    vec3 Sum = cX * W;\n"
 		"    float SumA = aX * W;\n"
+		"    vec2 Aside = Sz.w > 2.5 ? vec2(-vn.y, vn.x) * (0.35 / ln) : vec2(0.0);\n"   // (no line slips through between two pixels that touch at a corner)
 		"    for (int i = 0; i < S; i++)\n"
 		"    {\n"
 		"        if (i == S / 2) continue;\n"
 		"        float t = -1.0 + 2.0 * (float(i) + 0.5) / float(S);\n"
 		"        vec2 off = vn * t;\n"
-		"        ivec2 Y = clamp(ivec2(floor(gl_FragCoord.xy + off)), ivec2(0), Size - 1);\n"
+		"        ivec2 Y = clamp(ivec2(floor(gl_FragCoord.xy + off + ((i & 1) == 0 ? Aside : -Aside))), ivec2(0), Size - 1);\n"
 		"        vec4 VY = texelFetch(Vel, Y, 0);\n"
 		"        float ly = max(length(Lim(VY.xy * K.z)), 0.5);\n"
 		"        float d = length(off);\n"
@@ -519,7 +520,7 @@ namespace MMGpuBlur
 		for ( INT s = 0; s < NumSums; s++ )
 			if ( appStricmp(Sums[s].Pass, Pass) == 0 )
 				return &Sums[s];
-		if ( !bMake || NumSums >= 16 )
+		if ( !bMake || NumSums >= MM_MAX_PASSES )
 			return nullptr;
 		FSum& S = Sums[NumSums++];
 		appMemzero(&S, sizeof(S));
@@ -898,7 +899,7 @@ namespace MMGpuBlur
 				R = &Reads[i];
 		if ( !R )
 		{
-			if ( NumReads >= 16 )
+			if ( NumReads >= MM_MAX_PASSES )
 				return;
 			R = &Reads[NumReads++];
 			appMemzero(R, sizeof(*R));
@@ -1232,7 +1233,7 @@ UBOOL MMGpuBlurAdd(const TCHAR* Pass, GLuint SrcTex, INT W, INT H, UBOOL bConst,
 		FOpenGLBase::glUniform1i(FVel, 2);
 		FOpenGLBase::glUniform1i(FNbr, 3);
 		FOpenGLBase::glUniform4f(FK, Weight, Boost ? 1.0f : 0.0f, FillHalf, (FLOAT)Tile);
-		FOpenGLBase::glUniform4f(FSz, (FLOAT)W, (FLOAT)H, bAlpha ? 1.0f : 0.0f, 0.0f);
+		FOpenGLBase::glUniform4f(FSz, (FLOAT)W, (FLOAT)H, bAlpha ? 1.0f : 0.0f, GMMWire ? 4.0f : 2.0f);   // (a wireframe's lines are one pixel wide: none is stepped over)
 	}
 	else
 	{

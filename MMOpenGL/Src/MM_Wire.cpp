@@ -1,40 +1,24 @@
 /*=============================================================================
-	MM_Wire.cpp: wireframe frames, the wire layer, and BSP outlines.
+	MM_Wire.cpp: the world as lines and plain surfaces, for a custom shader with
+	//@wire (FMMWire; its settings are made in MM_Shaders.cpp, Block).
 
-	Drawing BSP polygons with glPolygonMode shows how the engine cut them,
+	LINES. Drawing BSP polygons with glPolygonMode shows how the engine cut them,
 	not the map: polygons arrive clipped to the screen and near plane, as
 	triangle fans, and split along BSP planes. So BSP lines are built here:
 	each drawn polygon contributes its node's unclipped vertices; an edge
-	shared by two coplanar faces (normals within MergeAngle; across surfaces
-	unless SURFS=0), including T-junction overlaps, is dropped. The rest is
-	drawn once per frame after everything that can hide it, depth-tested
-	against the filled faces.
+	shared by two coplanar faces (across surfaces unless Borders), including
+	T-junction overlaps, is dropped. The rest is drawn once per frame after
+	everything that can hide it, depth-tested against the filled faces.
+	Meshes draw their own edges, or quads worked out here with Quads.
 
-	Faces themselves are filled with the background colour and offset back
-	(MMWireBegin), so lines behind them are hidden. Meshes draw their own
-	edges, or quads worked out here with QUADS=1.
-
-	Shared with MMD3D11 (the outlines, the quads, how each draw is made:
-	MMWireDecide); the state each renderer sets itself (MMWireSet), and the
-	wire layer behind the scenes is MMOpenGL's only.
+	SURFACES. Faces are filled and offset back, so lines behind them are hidden.
+	With what, the shaders work out for every pixel by themselves (WireColor.w from
+	6 up, OpenGL_ShaderWriter.h), from where it and the ones beside it are: no
+	normals are needed, and nothing changes between two draws of one kind.
 =============================================================================*/
 
-#ifdef MMD3D11
-#include "Precomp.h"
-#include "MMD3D11RenderDevice.h"
-#include "MMShared.h"
-#define MM_DEVICE UMMD3D11RenderDevice
-#define MM_LINE3D(F, C, Fl, A, B) Draw3DLine(F, C, Fl, A, B)
-#define MM_CAN_LINE 1
-#define MM_FLUSH() DrawBatches()
-#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
-#define MM_DEVICE UOpenGLRenderDevice
-#define MM_LINE3D(F, C, Fl, A, B) (this->*m_pDraw3DLine)(F, C, Fl, A, B)
-#define MM_CAN_LINE (m_pDraw3DLine != nullptr)
-#define MM_FLUSH() FlushDrawBuffers()
-#endif
 #include <vector>
 #include <map>
 #include <array>
@@ -44,8 +28,7 @@
 #include <math.h>
 #include <string.h>
 
-FLOAT GMMWireMergeAngle = 0.0f;   // degrees: faces closer to flat with each other than this share no line (at least 0.5: rounding)
-UBOOL GMMWireSurfs = 1;           // merge across different surfaces too (0: every surface keeps its outline)
+static FMMWire Look;              // how it is drawn (MMWireAs)
 
 namespace MMWire
 {
@@ -62,14 +45,8 @@ namespace MMWire
 	static ULevel*              Level = nullptr;
 }
 
-// Whether outlines are waiting to be drawn (MMWireFlush).
-UBOOL MMWireHasEdges()
-{
-	return !MMWire::Edges.empty();
-}
-
 // A drawn map polygon's node, for the wireframe's lines.
-void MM_DEVICE::MMWireCollect(FSceneNode* InFrame, FSurfaceInfo& Surface, FSurfaceFacet& Facet)
+void UOpenGLRenderDevice::MMWireCollect(FSceneNode* InFrame, FSurfaceInfo& Surface, FSurfaceFacet& Facet)
 {
 	using namespace MMWire;
 	if ( InFrame != Frame && Frame )
@@ -81,9 +58,7 @@ void MM_DEVICE::MMWireCollect(FSceneNode* InFrame, FSurfaceInfo& Surface, FSurfa
 	Level = L;
 	UModel* M = L->Model;
 	FColor C(255, 255, 255, 255);
-	if ( GMMWireLine.W > 0.5f )
-		C = FColor((BYTE)Clamp(appRound(GMMWireLine.X * 255.f), 0, 255), (BYTE)Clamp(appRound(GMMWireLine.Y * 255.f), 0, 255), (BYTE)Clamp(appRound(GMMWireLine.Z * 255.f), 0, 255), 255);
-	else if ( Surface.Texture && Surface.Texture->MaxColor )
+	if ( Look.TextureLines && Surface.Texture && Surface.Texture->MaxColor )
 		C = *Surface.Texture->MaxColor;
 	for ( FSavedPoly* P = Facet.Polys; P; P = P->Next )
 	{
@@ -115,13 +90,13 @@ void MM_DEVICE::MMWireCollect(FSceneNode* InFrame, FSurfaceInfo& Surface, FSurfa
 }
 
 // The lines of the scene node so far: worked out and drawn (see the top).
-void MM_DEVICE::MMWireFlush()
+void UOpenGLRenderDevice::MMWireFlush()
 {
 	using namespace MMWire;
 	FSceneNode* F = Frame;
 	Frame = nullptr;
 	Nodes.clear();
-	if ( !F || Edges.empty() || !MM_CAN_LINE )
+	if ( !F || Edges.empty() || !m_pDraw3DLine )
 	{
 		Edges.clear();
 		return;
@@ -158,8 +133,8 @@ void MM_DEVICE::MMWireFlush()
 		L.Segs.push_back({ t0, t1, e });
 	}
 
-	const FLOAT CosMerge = appCos(Clamp(GMMWireMergeAngle, 0.5f, 89.0f) * PI / 180.0f);
-	MMWireSet(1, 0, 0);   // lines in their own colours, not pushed back
+	const FLOAT CosMerge = appCos(0.5f * PI / 180.0f);   // (as good as flat: rounding)
+	MMWireSecond();   // lines, not pushed back
 	const DWORD LineFlags = LINE_DepthCued;
 	std::vector<FLOAT> Ts;
 	for ( auto& It : Lines )
@@ -181,7 +156,7 @@ void MM_DEVICE::MMWireFlush()
 			{
 				const FEdge& E = Edges[RunE];
 				FPlane Col(E.C.R / 255.f, E.C.G / 255.f, E.C.B / 255.f, 1.f);
-				MM_LINE3D(F, Col, LineFlags, L.O + L.D * RunA, L.O + L.D * RunB);
+				(this->*m_pDraw3DLine)(F, Col, LineFlags, L.O + L.D * RunA, L.O + L.D * RunB);
 			}
 			RunE = -1;
 		};
@@ -204,8 +179,8 @@ void MM_DEVICE::MMWireFlush()
 			{
 				const FEdge& E1 = Edges[Cover[0]];
 				const FEdge& E2 = Edges[Cover[1]];
-				// inside one face: flat with each other, and the same surface (or any, with SURFS=1)
-				if ( (E1.N | E2.N) >= CosMerge && (GMMWireSurfs || E1.iSurf == E2.iSurf) )
+				// inside one face: flat with each other, and the same surface (or any, without Borders)
+				if ( (E1.N | E2.N) >= CosMerge && (!Look.Borders || E1.iSurf == E2.iSurf) )
 					Draw = 0;
 			}
 			if ( Draw )
@@ -226,11 +201,11 @@ void MM_DEVICE::MMWireFlush()
 		EndRun();
 	}
 	Edges.clear();
-	MM_FLUSH();
+	FlushDrawBuffers();
 }
 
 /*-----------------------------------------------------------------------------
-	Meshes as quads (MOVIEWIRE QUADS=1): a mesh is made of triangles, and
+	Meshes as quads (Quads): a mesh is made of triangles, and
 	its wireframe shows every one. Two triangles that share an edge which
 	is the longer diagonal of both, and that are near flat with each other
 	(within QuadAngle degrees), are paired into a quad and the edge between
@@ -253,9 +228,7 @@ void MM_DEVICE::MMWireFlush()
 	goes from one frame to the next because of the pairing.
 -----------------------------------------------------------------------------*/
 
-UBOOL GMMWireQuads = 0;
-UBOOL GMMWireDecals = 0;          // decals (shadows...) in wireframe frames (MOVIEWIRE DECALS=)
-FLOAT GMMWireQuadAngle = 40.0f;
+static const FLOAT QuadAngle = 40.0f;
 
 namespace MMQuad
 {
@@ -274,10 +247,10 @@ namespace MMQuad
 	static inline FUV UVOf(const FTransTexture& P) { return ((FUV)Bits(P.U) << 32) | (FUV)Bits(P.V); }
 }
 
-void MM_DEVICE::MMWireMeshLines(const FSceneNode* InFrame, const FTransTexture* Pts, INT NumPts, UBOOL bTriangles, const FTextureInfo* Info)
+void UOpenGLRenderDevice::MMWireMeshLines(const FSceneNode* InFrame, const FTransTexture* Pts, INT NumPts, UBOOL bTriangles, const FTextureInfo* Info)
 {
 	using namespace MMQuad;
-	if ( !InFrame || !Pts || NumPts < 3 || !MM_CAN_LINE )
+	if ( !InFrame || !Pts || NumPts < 3 || !m_pDraw3DLine )
 		return;
 	FSceneNode* F = const_cast<FSceneNode*>(InFrame);
 	// a point: its place on the texture and in the level, exactly (the same
@@ -357,7 +330,7 @@ void MM_DEVICE::MMWireMeshLines(const FSceneNode* InFrame, const FTransTexture* 
 			}
 		// new pairs, among the triangles not paired yet: flat enough, and the
 		// shared edge the longest of both
-		const FLOAT CosQ = appCos(Clamp(GMMWireQuadAngle, 1.0f, 89.0f) * PI / 180.0f);
+		const FLOAT CosQ = appCos(QuadAngle * PI / 180.0f);
 		struct FCand { FLOAT Score; INT t1, t2; std::pair<INT, INT> e; };
 		std::vector<FCand> Cand;
 		auto Longest = [&](INT t, std::pair<INT, INT> e)
@@ -412,40 +385,79 @@ void MM_DEVICE::MMWireMeshLines(const FSceneNode* InFrame, const FTransTexture* 
 			if ( !Mine.Hidden.count(EdgeKeyOf(It.first)) )
 				Draw.push_back(It.first);
 	}
-	MMWireSet(1, 0, 0);
+	MMWireSecond();
 	FPlane Col(1.f, 1.f, 1.f, 1.f);
+	if ( Look.TextureLines && Info && Info->MaxColor )
+		Col = FPlane(Info->MaxColor->R / 255.f, Info->MaxColor->G / 255.f, Info->MaxColor->B / 255.f, 1.f);
 	for ( const auto& D : Draw )
-		MM_LINE3D(F, Col, LINE_DepthCued, V[D.first].TransformPointBy(F->Uncoords), V[D.second].TransformPointBy(F->Uncoords));
-	MM_FLUSH();
+		(this->*m_pDraw3DLine)(F, Col, LINE_DepthCued, V[D.first].TransformPointBy(F->Uncoords), V[D.second].TransformPointBy(F->Uncoords));
+	FlushDrawBuffers();
 }
 
 /*-----------------------------------------------------------------------------
-	Wireframe frames and the wire layer.
+	A frame of it.
 
 	Between the first scene node and EndFlash, every world, mesh and sprite
 	draw asks MMWireBegin how to draw. Hidden lines are removed the old way:
-	each polygon is filled with the background colour, offset slightly back,
-	then its edges drawn, so whatever is drawn in front covers the lines
-	behind in any order. State changes go through MMWireSet, which flushes
-	only when something changes.
+	each polygon is filled, offset slightly back, then its edges drawn, so
+	whatever is drawn in front covers the lines behind in any order. State
+	changes go through MMWireSet, which flushes only when something changes.
 -----------------------------------------------------------------------------*/
 
 UBOOL  GMMWire = 0, GMMWireNow = 0, GMMWirePending = 0;
-INT    GMMWireKind[5] = { 0, 0, 0, 0, 0 };
-INT    GMMWireSurf[4] = { 0, 0, 1, 1 };
-INT    GMMWirePlayerTag = 0;
-UTexture* GMMWireTagTex = nullptr;
 UBOOL  GMMWireChild = 0;
-UBOOL  GMMWireStrip = 0;
-FPlane GMMWireLine(1.0f, 1.0f, 1.0f, 0.0f);
-FPlane GMMWireBack(0.0f, 0.0f, 0.0f, 1.0f);
-FLOAT  GMMWireWidth = 2.0f;
+DWORD  GMMWireStrip = 0;
 
-#ifndef MMD3D11
+// The colours as they have to be drawn (MMExactColour).
+static FPlane DrawWorldAs, DrawLine, DrawModel[FMMWire::MODELS], DrawTeam[4];
+
+// Are a model's lines worked out here (MMWireMeshLines), or simply drawn?
+UBOOL MMWireQuads()
+{
+	return Look.Quads;
+}
+
+void MMWireAs(const FMMWire* W)
+{
+	GMMWire = W != nullptr;
+	if ( W )
+		Look = *W;
+}
+
+// What has to be drawn for C to be on the screen: with bBlit the last blit still applies the
+// renderer's brightness and gamma.
+FPlane MMExactColour(const FPlane& In, UBOOL bBlit, const FPlane& Gamma)
+{
+	FLOAT C[3] = { In.X, In.Y, In.Z };
+	if ( bBlit )
+	{
+		const FLOAT G[3] = { Gamma.X, Gamma.Y, Gamma.Z };
+		FLOAT M = 0.0f;
+		for ( INT k = 0; k < 3; k++ )
+		{
+			C[k] = (C[k] > 0.0f && G[k] > 0.0f) ? appPow(C[k], 1.0f / G[k]) : C[k];
+			M = Max(M, C[k]);
+		}
+		const FLOAT W = FOpenGLBase::GetShaderBrightness();
+		if ( M > 0.0f && W > 1.0f )
+		{
+			// brightness W > 1 maps the strongest channel m to
+			// W m - (W-1) m^2: solve for m
+			const FLOAT D = Max(W * W - 4.0f * (W - 1.0f) * M, 0.0f);
+			const FLOAT m = (W - appSqrt(D)) / (2.0f * (W - 1.0f));
+			for ( INT k = 0; k < 3; k++ )
+				C[k] = Clamp(C[k] * m / M, 0.0f, 1.0f);
+		}
+		else if ( W < 1.0f && W > 0.0f )
+			for ( INT k = 0; k < 3; k++ )
+				C[k] = Clamp(C[k] / W, 0.0f, 1.0f);
+	}
+	return FPlane(C[0], C[1], C[2], In.W);
+}
 
 // GL state last set by MMWireSet.
 static UBOOL GMMWLine = 0, GMMWOffset = 0;
-static INT   GMMWColour = 0;   // 0 texture, 1 line colour, 2 background, 3 matte colour, 4 raw (GMMFillCol)
+static INT   GMMWColour = 0;   // 0 as drawn, 3 matte colour, 4 raw (GMMFillCol)
 
 void UOpenGLRenderDevice::MMWireSet(UBOOL bLine, INT Colour, UBOOL bOffset)
 {
@@ -478,47 +490,17 @@ void UOpenGLRenderDevice::MMWireSet(UBOOL bLine, INT Colour, UBOOL bOffset)
 	}
 	if ( Colour != GMMWColour || (Colour == 3 && SentMatte != GMMMatteCol) || (Colour == 4 && SentFill != GMMFillCol) )
 	{
-		if ( Colour == 3 )   // Alpha Matte's colour for this draw
+		if ( Colour == 3 )   // Alpha Matte's colour for this draw. (The matte layer gets no gamma.)
 		{
-			// The final blit applies brightness and gamma; pre-invert them so
-			// the colour comes out exactly. The matte layer gets no gamma.
-			FLOAT C[3] = { GMMMatteCol.X, GMMMatteCol.Y, GMMMatteCol.Z };
-			if ( ColorCorrectionMode == CC_UseFramebuffer && !GMMMatteBgDrawing )
-			{
-				const FPlane& CC = GlobalRenderData.ColorCorrection;
-				const FLOAT G[3] = { CC.X, CC.Y, CC.Z };
-				FLOAT M = 0.0f;
-				for ( INT k = 0; k < 3; k++ )
-				{
-					C[k] = (C[k] > 0.0f && G[k] > 0.0f) ? appPow(C[k], 1.0f / G[k]) : C[k];
-					M = Max(M, C[k]);
-				}
-				const FLOAT W = FOpenGLBase::GetShaderBrightness();
-				if ( M > 0.0f && W > 1.0f )
-				{
-					// brightness W > 1 maps the strongest channel m to
-					// W m - (W-1) m^2: solve for m
-					const FLOAT D = Max(W * W - 4.0f * (W - 1.0f) * M, 0.0f);
-					const FLOAT m = (W - appSqrt(D)) / (2.0f * (W - 1.0f));
-					for ( INT k = 0; k < 3; k++ )
-						C[k] = Clamp(C[k] * m / M, 0.0f, 1.0f);
-				}
-				else if ( W < 1.0f && W > 0.0f )
-					for ( INT k = 0; k < 3; k++ )
-						C[k] = Clamp(C[k] / W, 0.0f, 1.0f);
-			}
-			GlobalRenderData.WireColor = FPlane(C[0], C[1], C[2], 1.0f);
+			const FPlane C = MMExactColour(GMMMatteCol, ColorCorrectionMode == CC_UseFramebuffer && !GMMMatteBgDrawing, GlobalRenderData.ColorCorrection);
+			GlobalRenderData.WireColor = FPlane(C.X, C.Y, C.Z, 1.0f);
 			SentMatte = GMMMatteCol;
 		}
-		else if ( Colour == 4 )   // raw, W included: fill layer ids (MM_Fill.cpp), cutout mode (MM_Matte.cpp)
+		else if ( Colour == 4 )   // raw, W included: a wireframe's (MMWireDecide), fill layer ids (MM_Fill.cpp), cutout mode (MM_Matte.cpp)
 		{
 			GlobalRenderData.WireColor = GMMFillCol;
 			SentFill = GMMFillCol;
 		}
-		else if ( Colour == 1 )
-			GlobalRenderData.WireColor = FPlane(GMMWireLine.X, GMMWireLine.Y, GMMWireLine.Z, 1.0f);
-		else if ( Colour == 2 )
-			GlobalRenderData.WireColor = FPlane(GMMWireBack.X, GMMWireBack.Y, GMMWireBack.Z, 1.0f);
 		else
 			GlobalRenderData.WireColor = FPlane(0.0f, 0.0f, 0.0f, 0.0f);
 		GlobalRenderData.BufferAll();
@@ -532,58 +514,65 @@ UBOOL MMWireColourIs(INT Colour)
 	return GMMWColour == Colour;
 }
 
-#endif
-
-// Mesh kind: 3 first-person weapon, 4 a player or the weapon he holds, 1 any
-// other mesh.
-INT MM_DEVICE::MMMeshKind(const FTextureInfo& Info)
+// Mesh kind: 3 first-person weapon, 1 any other mesh.
+INT UOpenGLRenderDevice::MMMeshKind()
 {
-	if ( GUglyHackFlags & HACKFLAGS_NoNearZ )
-		return 3;
-	if ( !GMMWireNow )
-		return 1;
-	// By actor (MM_ActorHook.cpp): a pawn that is not a spectator, or its weapon.
-	if ( GMMActorHookOk )
-	{
-		if ( GUglyHackFlags & HACKFLAGS_DrawingDecal )
-			return 1;
-		AActor* A = GMMDrawActor;
-		if ( !A )
-			return 1;
-		static UClass* Spectator = nullptr;
-		if ( !Spectator )
-			Spectator = FindObject<UClass>(ANY_PACKAGE, TEXT("Spectator"));
-		if ( A->bIsPawn )
-			return (Spectator && A->IsA(Spectator)) ? 1 : 4;
-		if ( A->Owner && A->Owner->bIsPawn && ((APawn*)A->Owner)->Weapon == A )
-			return 4;
-		return 1;
-	}
-	if ( !GMMWirePlayerTag || !GMMWireTagTex )
-		return 1;
-	const UBOOL bMarked = Info.Texture == GMMWireTagTex;
-	if ( GMMWirePlayerTag == 1 )
-		return bMarked ? 4 : 1;
-	// others marked: unmarked meshes are players, decals never
-	if ( bMarked || (GUglyHackFlags & HACKFLAGS_DrawingDecal) )
-		return 1;
-	return 4;
+	return (GUglyHackFlags & HACKFLAGS_NoNearZ) ? 3 : 1;
 }
 
-#ifndef MMD3D11
+// Which of the models the mesh drawn now is (MM_ActorHook.cpp knows whose it is), and its
+// team if it shows one: 0 to 3, or -1.
+static INT ModelOf(INT Kind, UViewport* Viewport, INT& Team)
+{
+	static UClass *Spectator = nullptr, *Carcass = nullptr, *Pickup = nullptr, *Flag[2] = {};
+	static UBOOL Looked = 0;
+	Team = -1;
+	AActor* A = GMMActorHookOk ? GMMDrawActor : nullptr;
+	const APlayerPawn* Me = Viewport ? (const APlayerPawn*)Viewport->Actor : nullptr;
+	const UBOOL Gun = Kind == 3 || MMGunActor(Viewport);
+	if ( !A && !Gun )
+		return FMMWire::OTHERS;
+	if ( !Looked || !Spectator )
+	{
+		Looked = 1;
+		Spectator = FindObject<UClass>(ANY_PACKAGE, TEXT("Spectator"));
+		Carcass = FindObject<UClass>(ANY_PACKAGE, TEXT("Carcass"));
+		Pickup = FindObject<UClass>(ANY_PACKAGE, TEXT("Inventory"));
+		Flag[0] = FindObject<UClass>(ANY_PACKAGE, TEXT("RedFlag"));
+		Flag[1] = FindObject<UClass>(ANY_PACKAGE, TEXT("BlueFlag"));
+	}
+	// (the gun is of whoever is watched; what somebody owns is on him, what lies about is
+	// nobody's)
+	AActor* P = Gun ? MMWatched(Viewport) : A->bIsPawn ? A : A->Owner && A->Owner->bIsPawn && Pickup && A->IsA(Pickup) ? A->Owner : nullptr;
+	if ( Gun || (P && !(Spectator && P->IsA(Spectator))) )
+	{
+		const APlayerReplicationInfo* Info = P && P->bIsPawn ? ((APawn*)P)->PlayerReplicationInfo : nullptr;
+		if ( Look.Teams && Info && Info->Team < 4 && Me && Me->GameReplicationInfo && Me->GameReplicationInfo->bTeamGame )
+			Team = Info->Team;
+		return Gun ? FMMWire::GUN : FMMWire::PLAYERS;
+	}
+	if ( Carcass && A->IsA(Carcass) )
+		return FMMWire::PLAYERS;
+	for ( INT i = 0; i < 2; i++ )
+		if ( Look.Teams && Flag[i] && A->IsA(Flag[i]) )
+			Team = i;
+	return Pickup && A->IsA(Pickup) ? FMMWire::PICKUPS : FMMWire::OTHERS;
+}
 
 // How the next draw is made:
 //   0 skipped, 1 normally,
 //   2 mesh filled then outlined (call MMWireSecond, draw again),
-//   3 BSP filled, outline collected (MMWireCollect),
+//   3 BSP filled, outline collected (MMWireCollect), 4 filled only,
 //   5 mesh outline only, 6 BSP outline only.
-// GMMWireStrip: draw without blend flags (fill and lines are flat colours).
+// GMMWireStrip: the flags to draw without (fills and lines are flat colours).
 INT UOpenGLRenderDevice::MMWireBegin(INT Kind, DWORD PolyFlags)
 {
 	GMMWireStrip = 0;
 	MMDevCountDraw(Kind);
 	MMBloomTag(Kind);
 	MMHudOnTop(Kind);
+	if ( Kind == 3 || (Kind == 1 && MMGunActor(Viewport)) )
+		MMGunDrawn();
 	// The weapon is drawn last; read the depth before it unless wanted.
 	if ( Kind == 3 && !GMMDepthGot && !MMDepthWeapon() )
 		MMDepthPoint();
@@ -601,58 +590,71 @@ INT UOpenGLRenderDevice::MMWireBegin(INT Kind, DWORD PolyFlags)
 	// Matte frame: each world draw coloured, normal or skipped (MM_Matte.cpp).
 	if ( GMMMatte && !GMMWireNow && !GMMWorldDone && !GIsEditor )
 	{
-		const INT Draw = MMMatteRule(Kind == 4 ? 1 : Kind, PolyFlags);
+		const INT Draw = MMMatteRule(Kind, PolyFlags);
 		MMWireSet(0, (Draw && GMMMatteCol.W > 0.5f) ? 3 : 0, 0);
 		return Draw;
 	}
 	return MMWireDecide(Kind, PolyFlags);
 }
 
-#endif
-
-// MMWireBegin's part for a wireframe frame (and the wire layer), with its
-// return codes; the state set through MMWireSet.
-INT MM_DEVICE::MMWireDecide(INT Kind, DWORD PolyFlags)
+// MMWireBegin's part for a wireframe frame, with its return codes.
+INT UOpenGLRenderDevice::MMWireDecide(INT Kind, DWORD PolyFlags)
 {
 	if ( !GMMWireNow )
 		return 1;
-	// No sprites, and nothing seen through child scene nodes.
-	if ( Kind == 2 || GMMWireChild )
-		return 0;
-	// Decals only with DECALS=1.
-	if ( Kind != 0 && (GUglyHackFlags & HACKFLAGS_DrawingDecal) && !GMMWireDecals )
+	// Nothing seen through child scene nodes, and no decals.
+	if ( GMMWireChild || (Kind != 0 && (GUglyHackFlags & HACKFLAGS_DrawingDecal)) )
 		return 0;
 	if ( (PolyFlags & PF_Invisible) && !(PolyFlags & PF_FakeBackdrop) )
 		return 0;
-	if ( Kind == 3 )
-		Kind = 4;   // the weapon follows the player setting
-	const INT How = GMMWireKind[Clamp(Kind, 0, 4)];
-	if ( How == 2 )
+	const UBOOL Glass = (PolyFlags & (PF_Translucent | PF_Modulated | PF_AlphaBlend)) != 0, Holes = (PolyFlags & PF_Masked) != 0;
+	INT As, Shade, Team = -1;
+	FPlane C;
+	if ( Kind == 2 || (Kind != 0 && Glass) )
+	{
+		As = Look.Effects ? FMMWire::NORMAL : FMMWire::HIDDEN;
+		Shade = FMMWire::TEXTURES;
+	}
+	else if ( Kind == 0 )
+	{
+		As = Look.World;
+		if ( As != FMMWire::NORMAL && As != FMMWire::HIDDEN && (Glass || Holes) )
+			As = Glass ? Look.Glass : Look.Holes;
+		if ( As == FMMWire::SHADED_LINES && Look.World == FMMWire::SHADED )
+			As = FMMWire::SHADED;
+		Shade = Look.Shade;
+		C = DrawWorldAs;
+	}
+	else
+	{
+		const INT M = ModelOf(Kind, Viewport, Team);
+		As = Look.Model[M].As;
+		Shade = Look.ModelShade;
+		C = Team >= 0 ? DrawTeam[Team] : DrawModel[M];
+	}
+	if ( As == FMMWire::HIDDEN )
 		return 0;
-	if ( How == 1 )
+	if ( As == FMMWire::NORMAL )
 	{
 		MMWireSet(0, 0, 0);
 		return 1;
 	}
-	const INT Surf = (PolyFlags & PF_Modulated) ? 3 : (PolyFlags & (PF_Translucent | PF_AlphaBlend)) ? 2 : (PolyFlags & PF_Masked) ? 1 : 0;
-	const INT Mode = GMMWireSurf[Surf];
-	if ( Mode == 2 )
-		return 0;
-	GMMWireStrip = 1;
-	if ( Mode == 1 )
+	GMMWireStrip = PF_Translucent | PF_Modulated | PF_AlphaBlend | PF_Masked | PF_Invisible;
+	if ( As == FMMWire::LINES )
 	{
 		// outline only: hides nothing
 		if ( Kind == 0 )
 			return 6;
-		MMWireSet(1, GMMWireLine.W > 0.5f ? 1 : 0, 0);
+		MMWireSecond();
 		return 5;
 	}
-	// filled with the background colour, offset back, to hide lines behind
-	MMWireSet(0, 2, 1);
-	return Kind == 0 ? 3 : 2;
+	// filled, offset back to hide the lines behind. A texture's holes stay holes.
+	if ( Holes )
+		GMMWireStrip &= ~PF_Masked;
+	GMMFillCol = FPlane(C.X, C.Y, C.Z, 6.0f + Shade);
+	MMWireSet(0, 4, 1);
+	return As == FMMWire::SHADED ? 4 : Kind == 0 ? 3 : 2;
 }
-
-#ifndef MMD3D11
 
 // Polygon mode and offset put back as MMWireSet last set them (after a draw
 // of MM_Background.cpp's own that changed them).
@@ -672,73 +674,14 @@ void UOpenGLRenderDevice::MMWireStateBack()
 	}
 }
 
-#endif
-
-void MM_DEVICE::MMWireSecond()
+// Lines from now on, in their colour or that of their texture.
+void UOpenGLRenderDevice::MMWireSecond()
 {
-	MMWireSet(1, GMMWireLine.W > 0.5f ? 1 : 0, 0);
+	GMMFillCol = Look.TextureLines ? FPlane(1.0f, 1.0f, 1.0f, 10.0f) : FPlane(DrawLine.X, DrawLine.Y, DrawLine.Z, 7.0f);
+	MMWireSet(1, 4, 0);
 }
 
-#ifndef MMD3D11
-
-// How a BSP surface goes into the wire layer, decided as MMWireBegin
-// decides it for a wireframe frame: 3 filled with the background colour and
-// outlined, 6 outlined only, -1 not at all, 0 through the stock draw with the
-// layer bound (MMWireBgBegin: drawn normally, or not this way now).
-INT UOpenGLRenderDevice::MMWireBgWorldMode(FSceneNode* InFrame, DWORD PolyFlags)
-{
-	using namespace MMWire;
-	if ( !GMMBg[1].Now || GMMWorldDone || GMMWireNow || GMMBgBound >= 0 || !FOpenGLBase::glPolygonMode )
-		return 0;
-	if ( GMMWireChild )
-		return -1;
-	if ( (PolyFlags & PF_Invisible) && !(PolyFlags & PF_FakeBackdrop) )
-		return -1;
-	const INT How = GMMWireKind[0];
-	if ( How == 2 )
-		return -1;
-	if ( How == 1 )
-		return 0;
-	const INT Surf = (PolyFlags & PF_Modulated) ? 3 : (PolyFlags & (PF_Translucent | PF_AlphaBlend)) ? 2 : (PolyFlags & PF_Masked) ? 1 : 0;
-	const INT Mode = GMMWireSurf[Surf];
-	if ( Mode == 2 )
-		return -1;
-	// (outlines noted for another scene node are drawn first, with the layer bound)
-	if ( InFrame != Frame && Frame && !Edges.empty() )
-		return 0;
-	return Mode == 1 ? 6 : 3;
-}
-
-// Redirect the next draw into the wire layer (MM_Background.cpp), drawn as in
-// a wireframe frame. Returns 0 when the layer is not active.
-UBOOL UOpenGLRenderDevice::MMWireBgBegin(DWORD PolyFlags)
-{
-	if ( !GMMBg[1].Now || GMMWorldDone || GMMWireNow || GMMBgBound >= 0 || !FOpenGLBase::glPolygonMode )
-		return 0;
-	// (what is see-through goes over what was collected: that goes in first)
-	if ( PolyFlags & MMSeeThrough )
-		MMBgFlushBatch(MM_BG_WIRE);
-	GMMBg[1].Clear = GMMWireBack;
-	if ( !MMBgBind(1) )
-		return 0;
-	GMMWireNow = 1;
-	if ( FOpenGLBase::glLineWidth )
-		FOpenGLBase::glLineWidth(Clamp(GMMWireWidth, 1.0f, 8.0f) * Max<INT>((INT)Offscreen.RenderTargetScale, 1));
-	return 1;
-}
-
-void UOpenGLRenderDevice::MMWireBgEnd()
-{
-	FlushDrawBuffers();
-	MMWireSet(0, 0, 0);
-	if ( FOpenGLBase::glLineWidth )
-		FOpenGLBase::glLineWidth(1.0f);
-	GMMWireNow = 0;
-	GMMWireStrip = 0;
-	MMBgUnbind();
-}
-
-// End of a wireframe frame's world: weapon, HUD and menus draw normally.
+// End of a wireframe frame's world: HUD and menus draw normally.
 void UOpenGLRenderDevice::MMWireEnd()
 {
 	MMWireFlush();
@@ -749,13 +692,42 @@ void UOpenGLRenderDevice::MMWireEnd()
 	GMMWireNow = 0;
 }
 
+// What the shaders work the surfaces' colours out from (OpenGL_ShaderWriter.h).
+void UOpenGLRenderDevice::MMWireLook(FSceneNode* Frame)
+{
+	const UBOOL Blit = ColorCorrectionMode == CC_UseFramebuffer;
+	const FPlane& G = GlobalRenderData.ColorCorrection;
+	const FLOAT S = (FLOAT)Max<INT>((INT)Offscreen.RenderTargetScale, 1);
+	const FLOAT W = Max(Frame->X * S, 1.0f), H = Max(Frame->Y * S, 1.0f), X = Frame->XB * S, Y = (Viewport->SizeY - Frame->Y - Frame->YB) * S;
+	FPlane* L = GlobalRenderData.WireLook;
+	L[0] = FPlane(2.0f / W, 2.0f / H, -1.0f - 2.0f * X / W, -1.0f - 2.0f * Y / H);
+	L[1] = FPlane(Frame->Coords.XAxis.X, Frame->Coords.XAxis.Y, Frame->Coords.XAxis.Z, Clamp(Look.Soften, 0.0f, 1.0f));
+	L[2] = FPlane(Frame->Coords.YAxis.X, Frame->Coords.YAxis.Y, Frame->Coords.YAxis.Z, 0.0f);
+	L[3] = FPlane(Frame->Coords.ZAxis.X, Frame->Coords.ZAxis.Y, Frame->Coords.ZAxis.Z, 0.0f);
+	L[4] = MMExactColour(Look.Floor, Blit, G);
+	L[5] = MMExactColour(Look.Ceiling, Blit, G);
+	const FLOAT Turn = Look.LightTurn * PI / 180.0f, Up = Look.LightHeight * PI / 180.0f;
+	L[6] = FPlane(appCos(Up) * appCos(Turn), appCos(Up) * appSin(Turn), appSin(Up), Clamp(Look.LightStrength, 0.0f, 1.0f));
+	L[7] = MMExactColour(Look.FadeColour, Blit, G);
+	L[7].W = Look.Fade > 1.0f ? 1.0f / Look.Fade : 0.0f;
+	GlobalRenderData.BufferAll();
+
+	static const FPlane Teams[4] = { FPlane(1.0f, 0.094f, 0.0f, 1.0f), FPlane(0.1f, 0.38f, 1.0f, 1.0f), FPlane(0.1f, 0.85f, 0.2f, 1.0f), FPlane(1.0f, 0.84f, 0.1f, 1.0f) };
+	for ( INT i = 0; i < 4; i++ )
+		DrawTeam[i] = MMExactColour(Teams[i], Blit, G);
+	for ( INT i = 0; i < FMMWire::MODELS; i++ )
+		DrawModel[i] = MMExactColour(Look.Model[i].Colour, Blit, G);
+	DrawWorldAs = MMExactColour(Look.Shade == FMMWire::FACING ? Look.Wall : Look.Colour, Blit, G);
+	DrawLine = MMExactColour(Look.Line, Blit, G);
+}
+
 // First scene node of a wireframe frame: clear to the background colour and
 // empty the depth (the game does not clear the screen), then draw the world
 // as lines.
 void UOpenGLRenderDevice::MMWireFrameBegin(FSceneNode* Frame)
 {
 	GMMWirePending = 0;
-	FPlane Back = GMMWireBack;
+	FPlane Back = MMExactColour(Look.Back, ColorCorrectionMode == CC_UseFramebuffer, GlobalRenderData.ColorCorrection);
 	Back.W = 1.0f;
 	(this->*m_pFillScreen)( nullptr, &Back, 0);
 	FlushDrawBuffers();
@@ -778,11 +750,10 @@ void UOpenGLRenderDevice::MMWireFrameBegin(FSceneNode* Frame)
 	GMMWLine = 0;
 	GMMWOffset = 0;
 	GMMWColour = 0;
+	MMWireLook(Frame);
 	// line width in output pixels regardless of supersampling
 	if ( FOpenGLBase::glLineWidth )
-		FOpenGLBase::glLineWidth(Clamp(GMMWireWidth, 1.0f, 8.0f) * Max<INT>((INT)Offscreen.RenderTargetScale, 1));
+		FOpenGLBase::glLineWidth(Clamp(Look.Width, 1.0f, 8.0f) * Max<INT>((INT)Offscreen.RenderTargetScale, 1));
 	GMMWireNow = 1;
-	MMWireSet(1, GMMWireLine.W > 0.5f ? 1 : 0, 0);
+	MMWireSecond();
 }
-
-#endif

@@ -23,6 +23,7 @@ struct FTextureUploadState
 	FOpenGLSwizzle  Swizzle       = 0;
 	BYTE            Format        = 0;
 	BYTE            InitialFormat = 0;
+	UBOOL           bMakeMips     = 0;   // MMOpenGL: its missing mipmaps are made (MM_Mips.cpp)
 
 	FTextureUploadState() = delete;
 	FTextureUploadState( const FTextureInfo* InInfo, DWORD InPolyFlags=0)
@@ -36,6 +37,12 @@ struct FTextureUploadState
 	f_TextureConvert SelectHardwareConversion();
 	f_TextureConvert SelectSoftwareConversion();
 };
+
+// MMOpenGL: MM_Mips.cpp
+UBOOL MMMipsFor(const FTextureInfo& Info);
+UBOOL MMMipsFor(UTexture* Tex, BYTE Format);
+bool FASTCALL MMMipsUnpack(FTextureUploadState& State);
+void MMMipsMake(FTextureUploadState& State, const struct FTextureFormatInfo& Fmt, INT MaxLevel, UBOOL bMasked);
 
 struct FTextureFormatInfo
 {

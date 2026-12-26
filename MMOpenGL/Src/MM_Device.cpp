@@ -29,42 +29,7 @@ void UOpenGLRenderDevice::MMStaticConstructor()
 	SC_AddFloatConfigParam(TEXT("GradeFilterR"), CPP_PROPERTY_LOCAL(GradeFilterR), 255.0f);
 	SC_AddFloatConfigParam(TEXT("GradeFilterG"), CPP_PROPERTY_LOCAL(GradeFilterG), 255.0f);
 	SC_AddFloatConfigParam(TEXT("GradeFilterB"), CPP_PROPERTY_LOCAL(GradeFilterB), 255.0f);
-	SC_AddIntConfigParam(TEXT("BloomOn"), CPP_PROPERTY_LOCAL(BloomOn), 0);
-	SC_AddIntConfigParam(TEXT("BloomBlend"), CPP_PROPERTY_LOCAL(BloomBlend), 0);
-	SC_AddFloatConfigParam(TEXT("BloomIntensity"), CPP_PROPERTY_LOCAL(BloomIntensity), 1.0f);
-	SC_AddFloatConfigParam(TEXT("BloomThreshold"), CPP_PROPERTY_LOCAL(BloomThreshold), 0.9f);
-	SC_AddFloatConfigParam(TEXT("BloomSoftness"), CPP_PROPERTY_LOCAL(BloomSoftness), 0.20f);
-	SC_AddFloatConfigParam(TEXT("BloomRadius"), CPP_PROPERTY_LOCAL(BloomRadius), 0.4f);
-	SC_AddFloatConfigParam(TEXT("BloomAnamorphic"), CPP_PROPERTY_LOCAL(BloomAnamorphic), 0.0f);
-	SC_AddFloatConfigParam(TEXT("BloomRolloff"), CPP_PROPERTY_LOCAL(BloomRolloff), 0.0f);
-	SC_AddFloatConfigParam(TEXT("BloomTintR"), CPP_PROPERTY_LOCAL(BloomTintR), 255.0f);
-	SC_AddFloatConfigParam(TEXT("BloomTintG"), CPP_PROPERTY_LOCAL(BloomTintG), 255.0f);
-	SC_AddFloatConfigParam(TEXT("BloomTintB"), CPP_PROPERTY_LOCAL(BloomTintB), 255.0f);
-	SC_AddIntConfigParam(TEXT("Bloom2Blend"), CPP_PROPERTY_LOCAL(Bloom2Blend), 0);
-	SC_AddIntConfigParam(TEXT("Bloom3Blend"), CPP_PROPERTY_LOCAL(Bloom3Blend), 0);
-	SC_AddIntConfigParam(TEXT("BloomSource"), CPP_PROPERTY_LOCAL(BloomSource), 0);
-	SC_AddIntConfigParam(TEXT("Bloom2Source"), CPP_PROPERTY_LOCAL(Bloom2Source), 2);
-	SC_AddIntConfigParam(TEXT("Bloom3Source"), CPP_PROPERTY_LOCAL(Bloom3Source), 3);
-	SC_AddIntConfigParam(TEXT("Bloom1On"), CPP_PROPERTY_LOCAL(Bloom1On), 1);
-	SC_AddIntConfigParam(TEXT("Bloom2On"), CPP_PROPERTY_LOCAL(Bloom2On), 0);
 	SC_AddIntConfigParam(TEXT("TexturesFollowGameSpeed"), CPP_PROPERTY_LOCAL(TexturesFollowGameSpeed), 1);
-	SC_AddIntConfigParam(TEXT("Bloom3On"), CPP_PROPERTY_LOCAL(Bloom3On), 0);
-	SC_AddFloatConfigParam(TEXT("Bloom2Intensity"), CPP_PROPERTY_LOCAL(Bloom2Intensity), 0.6f);
-	SC_AddFloatConfigParam(TEXT("Bloom2Threshold"), CPP_PROPERTY_LOCAL(Bloom2Threshold), 0.85f);
-	SC_AddFloatConfigParam(TEXT("Bloom2Softness"), CPP_PROPERTY_LOCAL(Bloom2Softness), 0.15f);
-	SC_AddFloatConfigParam(TEXT("Bloom2Radius"), CPP_PROPERTY_LOCAL(Bloom2Radius), 0.4f);
-	SC_AddFloatConfigParam(TEXT("Bloom2Anamorphic"), CPP_PROPERTY_LOCAL(Bloom2Anamorphic), 0.0f);
-	SC_AddFloatConfigParam(TEXT("Bloom2TintR"), CPP_PROPERTY_LOCAL(Bloom2TintR), 255.0f);
-	SC_AddFloatConfigParam(TEXT("Bloom2TintG"), CPP_PROPERTY_LOCAL(Bloom2TintG), 255.0f);
-	SC_AddFloatConfigParam(TEXT("Bloom2TintB"), CPP_PROPERTY_LOCAL(Bloom2TintB), 255.0f);
-	SC_AddFloatConfigParam(TEXT("Bloom3Intensity"), CPP_PROPERTY_LOCAL(Bloom3Intensity), 0.8f);
-	SC_AddFloatConfigParam(TEXT("Bloom3Threshold"), CPP_PROPERTY_LOCAL(Bloom3Threshold), 0.95f);
-	SC_AddFloatConfigParam(TEXT("Bloom3Softness"), CPP_PROPERTY_LOCAL(Bloom3Softness), 0.25f);
-	SC_AddFloatConfigParam(TEXT("Bloom3Radius"), CPP_PROPERTY_LOCAL(Bloom3Radius), 0.35f);
-	SC_AddFloatConfigParam(TEXT("Bloom3Anamorphic"), CPP_PROPERTY_LOCAL(Bloom3Anamorphic), 0.0f);
-	SC_AddFloatConfigParam(TEXT("Bloom3TintR"), CPP_PROPERTY_LOCAL(Bloom3TintR), 255.0f);
-	SC_AddFloatConfigParam(TEXT("Bloom3TintG"), CPP_PROPERTY_LOCAL(Bloom3TintG), 255.0f);
-	SC_AddFloatConfigParam(TEXT("Bloom3TintB"), CPP_PROPERTY_LOCAL(Bloom3TintB), 255.0f);
 	// How brightness and gamma are applied:
 	//   Competitive  gamma curve only: gamma = brightness * 2 + offsets (as
 	//                the Vulkan and D3D11 renderers do)
@@ -120,18 +85,6 @@ void UOpenGLRenderDevice::MMStaticConstructor()
 	SC_AddIntConfigParam(TEXT("CaptureQueue"), CPP_PROPERTY_LOCAL(CaptureQueue), 24);
 	SC_AddIntConfigParam(TEXT("CaptureMinFreeMB"), CPP_PROPERTY_LOCAL(CaptureMinFreeMB), 1024);
 	SC_AddFloatConfigParam(TEXT("CaptureDepthRange"), CPP_PROPERTY_LOCAL(CaptureDepthRange), 4096.0f);
-	// The sky replaced (MM_Sky.cpp).
-	SC_AddIntConfigParam(TEXT("SkyOn"), CPP_PROPERTY_LOCAL(SkyOn), 0);
-	SkyImage = TEXT("");
-	new(GetClass(), TEXT("SkyImage"), RF_Public)UStrProperty(CPP_PROPERTY(SkyImage), TEXT("Options"), CPF_Config);
-	SC_AddFloatConfigParam(TEXT("SkyExposure"), CPP_PROPERTY_LOCAL(SkyExposure), 0.0f);
-	SC_AddFloatConfigParam(TEXT("SkyContrast"), CPP_PROPERTY_LOCAL(SkyContrast), 1.0f);
-	SC_AddFloatConfigParam(TEXT("SkySaturation"), CPP_PROPERTY_LOCAL(SkySaturation), 1.0f);
-	SC_AddFloatConfigParam(TEXT("SkyRotation"), CPP_PROPERTY_LOCAL(SkyRotation), 0.0f);
-	SC_AddFloatConfigParam(TEXT("SkyRolloff"), CPP_PROPERTY_LOCAL(SkyRolloff), 0.5f);
-	SC_AddFloatConfigParam(TEXT("SkyTintR"), CPP_PROPERTY_LOCAL(SkyTintR), 255.0f);
-	SC_AddFloatConfigParam(TEXT("SkyTintG"), CPP_PROPERTY_LOCAL(SkyTintG), 255.0f);
-	SC_AddFloatConfigParam(TEXT("SkyTintB"), CPP_PROPERTY_LOCAL(SkyTintB), 255.0f);
 }
 
 // Called from Init after the stock section cleanup.
@@ -140,20 +93,13 @@ void UOpenGLRenderDevice::MMConfigUpgrade(TMultiMap<FString,FString>* Section)
 	// Sections from before GammaMode were tuned for the OpenGL curve.
 	if ( Section && !Section->Find(TEXT("GammaMode")) )
 		GammaMode = 1;
-	// Before BloomOn, BloomIntensity 0 meant off.
-	if ( Section && !Section->Find(TEXT("BloomOn")) )
-	{
-		BloomOn = BloomIntensity > 0.f;
-		if ( BloomIntensity <= 0.f )
-			BloomIntensity = 1.f;
-	}
 	// UseLightmapAtlas is the base class's, and its constructor clears it in
 	// every device made: without this the setting was never read. (Bleeding
 	// between atlased lightmaps: see FMMAtlasClamp.)
 	UseLightmapAtlas = GetDefault<UOpenGLRenderDevice>()->UseLightmapAtlas;
 	// No default ini ships this section: write it out whole when it is missing
 	// or lacks a setting, so every option shows up in the ini.
-	if ( !Section || !Section->Find(TEXT("GammaMode")) || !Section->Find(TEXT("FrameLimit")) || !Section->Find(TEXT("KeepDesktopMode")) || !Section->Find(TEXT("CaptureFormat")) || !Section->Find(TEXT("CaptureMinFreeMB")) || !Section->Find(TEXT("CaptureDepthRange")) || !Section->Find(TEXT("GradeExposure")) || !Section->Find(TEXT("BloomIntensity")) || !Section->Find(TEXT("BloomOn")) || !Section->Find(TEXT("SSAAFactor")) || !Section->Find(TEXT("PawnBrightness")) || !Section->Find(TEXT("ScreenFlashes")) || !Section->Find(TEXT("Bloom3Source")) || !Section->Find(TEXT("Bloom1On")) || !Section->Find(TEXT("MeshDetail")) || !Section->Find(TEXT("DemoPauseMouse")) )
+	if ( !Section || !Section->Find(TEXT("GammaMode")) || !Section->Find(TEXT("FrameLimit")) || !Section->Find(TEXT("KeepDesktopMode")) || !Section->Find(TEXT("CaptureFormat")) || !Section->Find(TEXT("CaptureMinFreeMB")) || !Section->Find(TEXT("CaptureDepthRange")) || !Section->Find(TEXT("GradeExposure")) || !Section->Find(TEXT("SSAAFactor")) || !Section->Find(TEXT("PawnBrightness")) || !Section->Find(TEXT("ScreenFlashes")) || !Section->Find(TEXT("MeshDetail")) || !Section->Find(TEXT("DemoPauseMouse")) )
 	{
 		debugf(NAME_Init, TEXT("MMOpenGL: writing its settings to [%ls]"), g_pSection);
 		SaveConfig();
@@ -194,10 +140,11 @@ UBOOL UOpenGLRenderDevice::MMExec(const TCHAR* Cmd, FOutputDevice& Ar)
 {
 	if ( MMTimeExec(Cmd, Ar) )
 		return 1;
-	// the film commands: only while a demo plays (MMFilmCommand)
-	if ( MMFilmCommand(Cmd) && !MMDemoPlaying(Viewport) )
+	// the film commands: only while a demo plays (MMFilmCommand); custom shaders in a
+	// level of one's own as well
+	if ( MMFilmCommand(Cmd) && !MMDemoPlaying(Viewport) && !(MMShaderCommand(Cmd) && MMAlone(Viewport)) )
 	{
-		Ar.Log(TEXT("MMOpenGL: only while a demo plays"));
+		Ar.Log(MMShaderCommand(Cmd) ? TEXT("MMOpenGL: only while a demo plays, or in a game of your own") : TEXT("MMOpenGL: only while a demo plays"));
 		return 1;
 	}
 	// MOVIEDETAIL (MM_ActorHook.cpp)
@@ -207,7 +154,11 @@ UBOOL UOpenGLRenderDevice::MMExec(const TCHAR* Cmd, FOutputDevice& Ar)
 		return 1;
 	if ( MMNoteExec(Cmd, Ar) )
 		return 1;
-	if ( MMSkyExec(Cmd, Ar) )
+	if ( MMDotsExec(Cmd, Ar) || MMAsideExec(Cmd, Ar) )
+		return 1;
+	if ( MMShadersExec(Cmd, Ar) )
+		return 1;
+	if ( MMPlayersExec(Cmd, Ar, Viewport) || MMPosesExec(Cmd, Ar) || MMFadesExec(Cmd, Ar) )
 		return 1;
 	// MOVIEFLUSH: drop the cached textures and palettes so they are rebuilt
 	// on next use (the matte swaps textures). FLUSH would also reload every
@@ -245,7 +196,7 @@ void UOpenGLRenderDevice::MMHudOnTop(INT Kind)
 {
 	if ( !GMMWorldDone )
 		return;
-	if ( Kind == 1 || Kind == 3 || Kind == 4 )
+	if ( Kind == 1 || Kind == 3 )
 		GMMHudMesh = 1;
 	else if ( Kind == 2 && GMMHudMesh )
 	{
@@ -259,17 +210,17 @@ void UOpenGLRenderDevice::MMHudOnTop(INT Kind)
 /*-----------------------------------------------------------------------------
 	The demo lock.
 
-	What changes what is seen of the players or the level - wireframe, the
-	mattes, the fill, the depth view and depth maps, the X-ray depth, motion
-	blur's many pictures, a recording resolution of its own - are for films
-	of demos. Outside a demo's playback, in a game online or off, their
+	What changes what is seen of the players or the level - the
+	mattes, the fill, the depth view and depth maps, the X-ray depth, custom
+	shaders, motion blur's many pictures, a recording resolution of its own -
+	are for films of demos. Outside a demo's playback, in a game online or off, their
 	commands are refused here, in the renderer, whoever sends them; what a
 	demo left switched on is switched off before the next frame is drawn.
 	The one exception is a live recording's own resolution (MOVIELIVE ...
 	RES=, MM_Capture.cpp): it only changes the size the frame is drawn at,
 	and it lasts as long as the recording.
 	The actor hook (MM_ActorHook.cpp) is put in wherever the game runs
-	(demos, offline, online), for Brighter Pawns and bloom's sources.
+	(demos, offline, online), for Brighter Pawns and what custom shaders ask for.
 -----------------------------------------------------------------------------*/
 
 // (GMMInDemo, GMMOnline, MMWhere and MMFilmCommand: MM_Time.cpp)
@@ -284,7 +235,6 @@ void UOpenGLRenderDevice::MMLockFrame(BYTE* InHitData)
 	MMPresentFrame();   // the present test, and which way frames reach the screen (MM_Time.cpp)
 	if ( !GMMInDemo )
 	{
-		GMMWire = 0;
 		GMMMatte = 0;
 		GMMClean = 0;
 		GMMDepthView = 0;
@@ -304,35 +254,38 @@ void UOpenGLRenderDevice::MMLockFrame(BYTE* InHitData)
 	GMMMeshTrisLast = GMMMeshTris;
 	GMMMeshTris = 0;
 	MMPauseMouseFrame();
-	// A wireframe frame starts at the first scene node, once its target is bound.
 	GMMWireNow = 0;
-	GMMWirePending = GMMWire && FOpenGLBase::glPolygonMode && m_pFillScreen && !GIsEditor && !InHitData;
 	GMMDepthViewNow = GMMDepthView && GetContextType() == CONTEXTTYPE_GL3 && m_pFillScreen && !GIsEditor && !InHitData;
 	GMMDepthGot = 0;
 	GMMDepthViewShown = 0;
 	GMMWorldDone = 0;
 	GMMWireChild = 0;
 	GMMHudMesh = 0;
+	MMAsideFrame();
+	MMShadersFrame();
+	// A wireframe frame starts at the first scene node, once its target is bound.
+	GMMWirePending = GMMWire && !GMMMatte && !GMMDepthViewNow && FOpenGLBase::glPolygonMode && m_pFillScreen && GetContextType() == CONTEXTTYPE_GL3 && !GIsEditor && !InHitData;
+	MMViewFrame(Viewport);
+	MMPlayersFrame(Viewport);
+	MMPosesFrame(Viewport);
+	MMFadesFrame(Viewport);
 	MMBloomFrame();
 	MMBgFrame();
 	MMSkyFrame();
 	MMMatteFrame(Viewport);
 	MMSpriteBegin();
 	GMMFrameTagDraw = MMDevFrameTag(GMMFrameTag);
+	MMTakeDraw(Viewport, 1);
 }
 
 // Start of SetSceneNode: lines collected for the previous scene node (a sky
 // or mirror) are drawn while its projection is still set.
 void UOpenGLRenderDevice::MMSceneNodeBegin(FSceneNode* Frame)
 {
-	MMBgFlushBatches();   // the layers' batches were made with the previous projection (and go before the wire lines)
+	MMTakeWorld(1);
+	MMBgFlushBatches();   // the layers' batches were made with the previous projection
 	if ( GMMWireNow )
 		MMWireFlush();
-	else if ( GMMBg[MM_BG_WIRE].Now && MMWireHasEdges() && !GMMWorldDone && MMWireBgBegin() )
-	{
-		MMWireFlush();
-		MMWireBgEnd();
-	}
 	GMMWireChild = Frame && Frame->Parent != nullptr;
 }
 
@@ -345,6 +298,8 @@ void UOpenGLRenderDevice::MMSceneNodeEnd(FSceneNode* Frame)
 		const FLOAT S = (FLOAT)Max<INT>((INT)Offscreen.RenderTargetScale, 1);
 		MMFillCamera(Frame->Coords, m_RProjZ, m_Aspect, Frame->XB * S, (Viewport->SizeY - Frame->Y - Frame->YB) * S, Frame->X * S, Frame->Y * S);
 	}
+	MMDotsNode(Frame);
+	MMShadersNode(Frame);
 	if ( GMMWirePending && m_pSetSceneNode )
 		MMWireFrameBegin(Frame);
 }
@@ -352,8 +307,10 @@ void UOpenGLRenderDevice::MMSceneNodeEnd(FSceneNode* Frame)
 // Unlock, after the frame is finished and before the swap.
 void UOpenGLRenderDevice::MMUnlockFrame()
 {
+	MMSkyDone();
 	MMCaptureFrame();   // copy the frame for MOVIESHOT while a take runs
 	MMProfMark(MMPROF_CAPTURED);
+	MMAsideShow();      // what only the window has (MM_Aside.cpp)
 	MMNoteDraw();       // the notes on the window, never in a take (MM_Note.cpp)
 	MMDevFrameLight(Viewport);
 	MMTimePace();       // frame limiter
@@ -362,27 +319,26 @@ void UOpenGLRenderDevice::MMUnlockFrame()
 // EndFlash: the world is done; the weapon and HUD follow.
 void UOpenGLRenderDevice::MMEndFlash()
 {
-	MMBgFlushBatches();   // the layers' world complete before the wire lines, the weapon and HUD
+	MMTakeWorld(0);
+	MMBgFlushBatches();   // the layers' world complete before the weapon and HUD
 	MMSpriteEnd();        // the weapon and HUD blend as the game's
 	if ( GMMWireNow )
 		MMWireEnd();
-	else if ( GMMBg[MM_BG_WIRE].Now && MMWireHasEdges() && !GMMWorldDone && MMWireBgBegin() )
-	{
-		MMWireFlush();
-		MMWireBgEnd();
-	}
 	MMDevLogDraws(TEXT("EndFlash"), 1);
 	MMBloomTagEnd();
+	MMSkyDone();
 
 	// Depth for a depth map: the world only, before the weapon (drawn after
 	// ClearZ) and the HUD.
 	MMDepthPoint();
 	if ( GMMMatte )
 		MMWireSet(0, 0, 0);   // what follows the world draws normally
+	MMShadersRun(0);          // bloom among them (MM_Shaders.cpp)
 	if ( GetContextType() == CONTEXTTYPE_GL3 && !GIsEditor )
-		MMBloomScene();
+		MMAsideWorld();       // a path's dots, on the finished world (MM_Dots.cpp, MM_Aside.cpp)
 	GMMWorldDone = 1;
 	MMHudLockFrame();
+	MMAsidePause(Viewport, 1);
 }
 
 // (HUD lock: MM_Frame.cpp)

@@ -18,26 +18,12 @@
 
 	Drawn on the window after the frame was copied for a take and just
 	before it is shown, so it is never in a recording.
-
-	Shared with MMD3D11 (built there with MMD3D11 defined): the layout is
-	the same; the font's pages and the drawing are MMNoteD3D's there
-	(MMD3D11Note.cpp).
 =============================================================================*/
 
-#ifdef MMD3D11
-#include "Precomp.h"
-#include "MMD3D11RenderDevice.h"
-#include "MMShared.h"
-#define MM_LOG TEXT("MMD3D11")
-#define MM_DEVICE UMMD3D11RenderDevice
-typedef void* FNoteTex;
-#else
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
 #define MM_LOG TEXT("MMOpenGL")
-#define MM_DEVICE UOpenGLRenderDevice
 typedef GLuint FNoteTex;
-#endif
 
 namespace MMNote
 {
@@ -67,7 +53,6 @@ namespace MMNote
 	// outline: thicker, 5 a cross, 6 a cross's outline).
 	static const INT Stride = 9;
 
-#ifndef MMD3D11
 	static GLuint   Prog = 0, Vao = 0, Vbo = 0;
 	static GLint    UTex = -1;
 	static UBOOL    Failed = 0;
@@ -185,17 +170,12 @@ namespace MMNote
 		Failed = 0;
 		return 1;
 	}
-#endif
 
 	static void FreeFont()
 	{
 		for ( INT i = 0; i < NumPages; i++ )
 			if ( PageTex[i] )
-#ifdef MMD3D11
-				MMNoteD3D::FreeTexture(PageTex[i]);
-#else
 				FOpenGLBase::glDeleteTextures(1, &PageTex[i]);
-#endif
 		appMemzero(PageTex, sizeof(PageTex));
 		NumPages = 0;
 		Glyphs.Empty();
@@ -219,10 +199,8 @@ namespace MMNote
 		UFont* F = Cast<UFont>(UObject::StaticLoadObject(UFont::StaticClass(), nullptr, *FString::Printf(TEXT("UWindowFonts.TahomaB%i"), Best), nullptr, LOAD_NoWarn | LOAD_Quiet, nullptr));
 		if ( !F || !F->Pages.Num() )
 			return 0;
-#ifndef MMD3D11
 		GLint PrevTex = 0;
 		FOpenGLBase::glGetIntegerv(GL_TEXTURE_BINDING_2D, &PrevTex);
-#endif
 		for ( INT p = 0; p < F->Pages.Num() && p < ARRAY_COUNT(PageTex); p++ )
 		{
 			UTexture* T = F->Pages(p).Texture;
@@ -254,11 +232,6 @@ namespace MMNote
 				Px(i * 4 + 0) = Px(i * 4 + 1) = Px(i * 4 + 2) = 255;
 				Px(i * 4 + 3) = A;
 			}
-#ifdef MMD3D11
-			FNoteTex Tex = MMNoteD3D::MakeTexture(W, H, &Px(0));
-			if ( !Tex )
-				continue;
-#else
 			GLuint Tex = 0;
 			FOpenGLBase::glGenTextures(1, &Tex);
 			FOpenGLBase::glBindTexture(GL_TEXTURE_2D, Tex);
@@ -267,7 +240,6 @@ namespace MMNote
 			FOpenGLBase::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 			FOpenGLBase::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 			FOpenGLBase::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-#endif
 			PageTex[p] = Tex;
 			PageW[p] = W;
 			PageH[p] = H;
@@ -283,9 +255,7 @@ namespace MMNote
 				LineH = Max(LineH, Ch.VSize);
 			}
 		}
-#ifndef MMD3D11
 		FOpenGLBase::glBindTexture(GL_TEXTURE_2D, (GLuint)PrevTex);
-#endif
 		if ( !NumPages || !Glyphs.Num() )
 		{
 			FreeFont();
@@ -388,7 +358,7 @@ namespace MMNote
 }
 
 // MOVIENOTE ...: see the top.
-UBOOL MM_DEVICE::MMNoteExec(const TCHAR* Cmd, FOutputDevice& Ar)
+UBOOL UOpenGLRenderDevice::MMNoteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 {
 	using namespace MMNote;
 	if ( !ParseCommand(&Cmd, TEXT("MOVIENOTE")) )
@@ -437,16 +407,11 @@ UBOOL MM_DEVICE::MMNoteExec(const TCHAR* Cmd, FOutputDevice& Ar)
 }
 
 // The note on the window, just before it is shown (MMUnlockFrame).
-void MM_DEVICE::MMNoteDraw()
+void UOpenGLRenderDevice::MMNoteDraw()
 {
 	using namespace MMNote;
-#ifdef MMD3D11
-	if ( !NumLines || !NoteOn || GIsEditor || !Viewport )
-		return;
-#else
 	if ( !NumLines || !NoteOn || GIsEditor || GetContextType() != CONTEXTTYPE_GL3 || !Viewport )
 		return;
-#endif
 	const DOUBLE Age = appSecondsNew() - Shown;
 	const UBOOL LinesOn = Age < For;
 	if ( !LinesOn && !Keep )
@@ -458,13 +423,8 @@ void MM_DEVICE::MMNoteDraw()
 	const INT PY = Viewport->PhysicalSizeY > 0 ? Viewport->PhysicalSizeY : Viewport->SizeY;
 	// a 50th of the height at NoteScale 1 (30 pixels at 1440, 22 at 1080, 15 at 720),
 	// within the font's sizes: never under 10 pixels, never over 40
-#ifdef MMD3D11
-	if ( PX < 64 || PY < 64 || !MMNoteD3D::Setup() || !LoadFont(Clamp(appRound(PY / 50.0f * Clamp(NoteScale, 0.5f, 2.0f)), 10, 40)) )
-		return;
-#else
 	if ( PX < 64 || PY < 64 || !Setup() || !LoadFont(Clamp(appRound(PY / 50.0f * Clamp(NoteScale, 0.5f, 2.0f)), 10, 40)) )
 		return;
-#endif
 	// fading out over the last half second
 	const FLOAT Fade = (FLOAT)Clamp((For - Age) / 0.5, 0.0, 1.0);
 	const FLOAT Edge = Max(1.0f, appRound(LineH / 22.0f) * 1.0f);
@@ -511,9 +471,6 @@ void MM_DEVICE::MMNoteDraw()
 		}
 	}
 
-#ifdef MMD3D11
-	MMNoteD3D::Draw(PX, PY, Quads, PageTex, NumPages, Stride);
-#else
 	GLint Prog0 = 0, Vao0 = 0, Buf0 = 0, Active = 0, Tex0 = 0, Smp0 = 0, Fbo0 = 0, Blend = 0, Depth = 0, Cull = 0, Scissor = 0;
 	GLint BS = 0, BD = 0, VP[4] = {}, Mask[4] = { 1, 1, 1, 1 };
 	FOpenGLBase::glGetIntegerv(GL_CURRENT_PROGRAM, &Prog0);
@@ -572,17 +529,13 @@ void MM_DEVICE::MMNoteDraw()
 	if ( Cull ) FOpenGLBase::glEnable(GL_CULL_FACE);
 	if ( Scissor ) FOpenGLBase::glEnable(GL_SCISSOR_TEST);
 	FOpenGLBase::glColorMask(Mask[0], Mask[1], Mask[2], Mask[3]);
-#endif
 }
 
 // The renderer shuts down: its GL objects go with the context.
-void MM_DEVICE::MMNoteFree()
+void UOpenGLRenderDevice::MMNoteFree()
 {
 	using namespace MMNote;
 	FreeFont();
-#ifdef MMD3D11
-	MMNoteD3D::Free();
-#else
 	if ( Prog )
 	{
 		FOpenGLBase::glDeleteProgram(Prog);
@@ -591,5 +544,4 @@ void MM_DEVICE::MMNoteFree()
 	}
 	Prog = Vao = Vbo = 0;
 	Failed = 0;
-#endif
 }

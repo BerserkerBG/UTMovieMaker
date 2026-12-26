@@ -14,6 +14,7 @@ struct ALAudioSoundInstance;
 UBOOL MMAudioTakeOn();                 // a take is mixing its sound now
 extern FString GMMMusicResumeTitle;    // song to resume after a device switch
 extern INT     GMMMusicResumeMs;       // and its position (ms)
+FLOAT MMRemaining(ALAudioSoundInstance& P);   // seconds left of a playing sound (ALAudioSubsystem.cpp)
 
 // Music streaming (ALAudioSubsystem.cpp). During a take the take refills the
 // music itself before each mix (GMMMusicManual); either way under GMMMusicLock.

@@ -29,6 +29,8 @@ MMOpenAL's own, all MOVIEAUDIO:
                              file on the take's clock, off the speakers
                              (LIVE: also played as it is made)
   MOVIEAUDIO TO ...          mix up to a point of the take's time
+  MOVIEAUDIO LEFT            how long the sounds playing now still last (a take
+                             that ends with its demo lets them finish)
   MOVIEAUDIO END             the take's sound finished
   MOVIEAUDIO HEAR NAME=<p>   while a demo's take reads the demo, its
                              recording player is lent the window's viewport

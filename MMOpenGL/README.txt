@@ -4,9 +4,9 @@ MMOpenGL
 MMOpenGL is the renderer of UTMovieMaker. It is built from OldUnreal's
 OpenGL renderer (UTGLR) and extends it with everything UTMovieMaker films
 with: every frame saved by the renderer itself as images or video, motion
-blur, render passes, alpha mattes, depth maps, clean plates, X-ray,
-wireframe and custom resolutions. On top of that it improves the game's
-look with colour grading, bloom and custom skies.
+blur, record passes, alpha mattes, depth maps, clean plates, X-ray and
+custom resolutions. On top of that it improves the game's look with colour
+grading and custom shaders.
 
 It works on its own as well. You can use it as your everyday renderer in
 any game, online too.
@@ -57,12 +57,11 @@ All of these are on UTMovieMaker's Video Settings tab (Render Settings).
  Everywhere, online too
   Colour grading  Exposure, contrast, saturation, vibrance, temperature,
                   tint and a colour filter.
-  Bloom           Glow around bright pixels, in up to three layers, each
-                  with its own source, blending mode, threshold, radius
-                  and colour.
   Brighter Pawns  Makes players, bots and monsters brighter while the rest
                   of the level stays as the mapper lit it.
   High mesh detail  Stops distant meshes from losing detail.
+  Generate mipmaps  Stops textures made without mipmaps from shimmering
+                  in the distance.
   Sprites don't stack  Stops overlapping smoke and explosions from adding
                   up to white.
   Lightmap atlas  Packs the level's lightmaps into a few large textures,
@@ -74,14 +73,15 @@ All of these are on UTMovieMaker's Video Settings tab (Render Settings).
                   negligible amount of input lag.
 
  Offline games and demos
-  Replace the sky Replaces the level's sky with a panorama image (HDRI or
-                  any 2:1 picture), with its own exposure, contrast,
-                  saturation, rotation and tint.
+  Custom shaders  Bloom, a wireframe world, shockwaves, a film's look, a
+                  shaking camera, a sky of your own, other meshes and
+                  textures, and whatever you write yourself. They are set up
+                  on UTMovieMaker's Compositing tab.
 
  Demos
- Alpha matte, depth map, clean plate, X-ray, wireframe, motion blur and
- custom resolutions (with HUD Lock) are set up in UTMovieMaker's window
- and work while a demo plays.
+ Smooth players, animations and effects, alpha matte, depth map, clean
+ plate, X-ray, motion blur and custom resolutions (with HUD Lock) are
+ set up in UTMovieMaker's window and work while a demo plays.
 
 
 Paced frame limiter
@@ -125,11 +125,13 @@ complete source, its licence and how the libraries were built
 (FFmpeg_README.txt).
 Images: fpng (Rich Geldreich, public domain), QOI (Dominic Szablewski,
 MIT, qoi_LICENSE.txt), stb_image_write (Sean Barrett, public domain).
-Sky images: stb_image (Sean Barrett, public domain), tinyexr (Syoyo Fujita
-and contributors, 3-clause BSD, licence at the top of tinyexr.h). All in
-MMOpenGL\Inc\ext.
+Pictures of custom shaders and the sky: stb_image (Sean Barrett, public
+domain), tinyexr (Syoyo Fujita and contributors, 3-clause BSD, licence at
+the top of tinyexr.h). All in MMOpenGL\Inc\ext.
 
 Windows: built with clang-cl 20 and lld-link against the 469f SDK, the
 MSVC runtime and the Windows SDK (build/build_windows_x64.sh). Linux:
 built with GCC 12 on Ubuntu 22.04 against the game's own libraries
 (build/build_linux_x64.sh). The FFmpeg libraries: build_ffmpeg_*.sh.
+
+UTMovieMaker's changes in MMOpenGL were created with AI assist.

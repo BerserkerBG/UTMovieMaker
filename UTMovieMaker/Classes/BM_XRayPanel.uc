@@ -31,8 +31,6 @@ var UWindowComboControl RowLook[16];
 var UWindowComboControl RowColour[16];
 var float RowsY;                // where the first row is
 
-var string Said;                // what Capture has to say, for a little while
-var int SaidFrames;
 
 function Created()
 {
@@ -43,8 +41,7 @@ function Created()
 
 	CbEnable = AddCheck("Enable",
 		"Draws the players and things listed below through walls. Demos only.");
-	AddNote();
-	AddKeyRow(2, "Keybind that switches X-Ray on and off while a demo plays.");
+	AddKeyRow(2, "X-Ray on and off.");
 	NextY += 2;
 	CbBlack = AddCheck("Black world",
 		"Draws the world black and the players as normal. With Alpha Matte on, its settings are used instead.");
@@ -100,7 +97,7 @@ function Created()
 	}
 	NextY = RowsY + NR * RowH + 6;
 	BDefaults = AddButton("Reset to Defaults",
-		"Reset to default settings on the current tab. Enable and the keybind stay.");
+		"Reset to default settings on the current tab. The keybind stays.");
 	Built();
 	// The rows fit the window from this width down; narrower, it scrolls sideways.
 	DesiredWidth = 360;
@@ -207,8 +204,6 @@ function BeforePaint(Canvas C, float X, float Y)
 	HName.WinWidth = FMax(40.0, WhichEnd - NameX);
 	HLook.WinLeft = LookX;
 	HColour.WinLeft = ColX;
-	if (SaidFrames > 0)
-		SaidFrames--;
 }
 
 function PlaceBox(BM_Edit E, float L, float W)
@@ -309,22 +304,11 @@ function SyncMore()
 	HName.SetTextColor(Ink);
 	HLook.SetTextColor(Ink);
 	HColour.SetTextColor(Ink);
-	if (Note != None)
-	{
-		if (SaidFrames > 0)
-			Note.SetText(Said);
-		else
-		{
-			Core = class'BM_Keeper'.static.CoreOf(Root);
-			if (Core != None)
-				Note.SetText(Core.XRayStatus());
-		}
-		Note.SetTextColor(Ink);
-	}
+	Core = class'BM_Keeper'.static.CoreOf(Root);
+	if (Core != None && Core.XRay != None && !Core.XRay.bDeleteMe && Core.XRay.Trouble != "")
+		Tell(Core.XRay.Trouble);
 	// only with a demo: without one, all of it locked
-	bAllOff = NoDemo();
-	if (bAllOff && Note != None)
-		Note.SetText("Effects work only with demos. No demo is currently playing.");
+	LockNoDemo("X-Ray");
 }
 
 function SyncName(BM_Edit E, string S)
@@ -485,20 +469,20 @@ function Capture(int i)
 	Core = class'BM_Keeper'.static.CoreOf(Root);
 	if (Core == None || Core.Spec == None)
 	{
-		Say("Capture works while a demo plays.");
+		Tell("Capture works while a demo plays.");
 		return;
 	}
 	A = Watched(Core.Spec);
 	if (A == None)
 	{
-		Say("Nothing to capture: watch a player, or put what you want in the middle of the screen.");
+		Tell("Nothing to capture. Watch a player, or put what you want in the middle of the screen.");
 		return;
 	}
 	if (class'BM_XRaySettings'.static.KindOf(i) == 0)
 	{
 		if (Pawn(A) == None || Pawn(A).PlayerReplicationInfo == None)
 		{
-			Say("That is not a player:" @ A.Class.Name $ ".");
+			Tell("That is not a player:" @ A.Class.Name $ ".");
 			return;
 		}
 		S = Pawn(A).PlayerReplicationInfo.PlayerName;
@@ -509,7 +493,7 @@ function Capture(int i)
 	{
 		if (A.Mesh == None)
 		{
-			Say("That has no mesh:" @ A.Class.Name $ ". Try Class.");
+			Tell("That has no mesh:" @ A.Class.Name $ ". Try Class.");
 			return;
 		}
 		S = string(A.Mesh);
@@ -523,7 +507,7 @@ function Capture(int i)
 		RowClass[i].PutText(S);
 	}
 	Save();
-	Say("Row" @ (i + 1) $ ":" @ S);
+	Tell("Row" @ (i + 1) $ ":" @ S);
 }
 
 // What the camera watches: the player it looks through or follows, or,
@@ -569,12 +553,6 @@ static function Actor WatchedBy(PlayerPawn S)
 	if (BestPawn != None)
 		return BestPawn;
 	return Best;
-}
-
-function Say(string S)
-{
-	Said = S;
-	SaidFrames = 240;
 }
 
 function float RowDefault(int Id)

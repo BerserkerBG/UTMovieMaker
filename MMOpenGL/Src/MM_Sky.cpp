@@ -1,7 +1,9 @@
 /*=============================================================================
-	MM_Sky.cpp: the sky replaced by an image (SkyOn, SkyImage).
+	MM_Sky.cpp: the sky as a picture, or the level's own with another look, for a
+	custom shader with a line //@sky (MM_Shaders.cpp, MMSkySet), Skybox
+	Replacer.glsl for one.
 
-	A panorama in the equirectangular (latitude-longitude) layout - the
+	A PICTURE. A panorama in the equirectangular (latitude-longitude) layout - the
 	usual one for HDRIs: the full circle across, straight up at the top,
 	straight down at the bottom - is drawn behind everything, at infinity,
 	as the camera looks: only where the camera turns does it move.
@@ -18,14 +20,20 @@
 	    Mirrors and warp zones are scene nodes too, but not in a sky zone:
 	    they draw as ever.
 
-	The image is read once, when SkyImage changes (or MOVIESKY RELOAD):
-	EXR (tinyexr: half, float, the usual compressions), Radiance HDR, PNG,
+	The image is read once, when another one is picked or the file is saved
+	again: EXR (tinyexr: half, float, the usual compressions), Radiance HDR, PNG,
 	JPG, TGA, BMP, PSD, GIF (stb_image), QOI. Formats with a high range
 	(EXR, HDR) are kept as light, as they are; 8-bit pictures are taken as
 	sRGB. Larger than the graphics card's texture limit, it is halved until
 	it fits.
 
-	The look, in light: Exposure (stops), Tint, Saturation, Contrast (around
+	THE LEVEL'S OWN SKY, with no picture or none that can be read. It is drawn as
+	ever, and what it has drawn is tagged in the stencil (MMTagSky). When the first
+	draw for another node comes, before anything covers it, the look below is laid on
+	those pixels (MMSkyAdjust). Rotation turns the SkyZoneInfo, whose rotation the
+	engine draws the sky with, from Lock until the world is done.
+
+	THE LOOK, in light: Exposure (stops), Tint, Saturation, Contrast (around
 	middle grey), then Highlight roll-off: 0 clips at white, 1 rolls what
 	is brighter than half white smoothly towards white, keeping its hue
 	(so a sun in an HDRI is a white disc with a soft edge, not a cyan or
@@ -46,16 +54,16 @@
 	y = T + (x - T) / (1 + (x - T) / (1 - T)), which has an exact inverse.
 
 	Not in: the editor, wireframe frames (their own background), Alpha
-	Matte frames (the sky is black there). In the motion blur's fill the
+	Matte frames (the sky is black there), and a net game, where an image in
+	place of the sky could show what the level's own sky hides (MMSkyWanted, and
+	MM_Shaders.cpp, which has none of it there). In the motion blur's fill the
 	sky pixels have no draw of their own: the fill takes them as being at
 	infinity, which they are.
-
-	MOVIESKY: says what is loaded (or why not). MOVIESKY RELOAD: read the
-	file again (it changed on disk).
 =============================================================================*/
 
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#include "MM_Keep.h"
 
 // (MM_SkyDecode.cpp: the readers, apart from the engine's allocator)
 bool MMSkyDecode(const unsigned char* D, size_t N, int& W, int& H, float*& Floats, unsigned char*& Bytes, const char*& Kind, char* Err, int ErrLen);
@@ -70,12 +78,24 @@ namespace MMSky
 	static UBOOL  bHigh = 0;          // the image has a high range (EXR, HDR)
 	static UBOOL  bDrawn = 0;         // drawn this frame
 	static UBOOL  bFailed = 0;        // the program would not build
-	static FString Loaded;            // the file in Tex
-	static FString Tried;             // the file last tried (a failure is not retried until it changes)
-	static FString Status;            // what MOVIESKY says
+	static UBOOL  bOn = 0;            // asked for (MMSkySet)
+	static FMMSky Set;                // ... and how
+	static FString Tried;             // the file last tried (not again until it changes)
+	static SQWORD TriedStamp = 0;
+	static INT    TriedSize = 0;
+	static FString Status;            // what is wrong with it, or nothing
 	static const FSceneNode* LastFrame = nullptr;   // the node MMSkyBefore last looked at (this frame)
 	static UBOOL  LastSkip = 0;
-	static UBOOL  bChecked = 0;       // GMMSkyOnNow worked out this frame
+	static UBOOL  bChecked = 0;       // GMMSkyOnNow and bAdjust worked out this frame
+	static UBOOL  bAdjust = 0;        // the level's own sky gets another look in this frame
+	static UBOOL  bInSky = 0;         // the draws now are the sky's
+	// the sky zones that are turned, and how they were
+	struct FTurned { AActor* Zone; INT Yaw; };
+	static TArray<FTurned> Turned;
+	static ULevel* TurnedIn = nullptr;
+	static GLuint OwnProg = 0, OwnTex = 0, OwnFbo = 0;
+	static INT    OwnW = 0, OwnH = 0;
+	static GLint  OwnFormat = 0, OScene = -1, OK = -1, OTint = -1;
 	static GLint  UExpand = -1, ULod = -1, USky = -1, UCX = -1, UCY = -1, UCZ = -1, UPr = -1, UV = -1, URot = -1, UK = -1, UTint = -1;
 
 	static const ANSICHAR* VS =
@@ -86,40 +106,61 @@ namespace MMSky
 		"    gl_Position = vec4(P * 2.0 - 1.0, 1.0, 1.0);\n"
 		"}\n";
 
-	// The direction of each pixel (camera axes right, down, ahead in the
+	// The look (K: exposure as a factor, contrast, saturation, roll-off; Tint), of c
+	// in light. Expand 1: c was rolled off when it was made (see the top).
+	#define MM_SKY_LOOK \
+		"uniform vec4 K, Tint;\n" \
+		"vec3 Look(vec3 c, float Expand)\n" \
+		"{\n" \
+		"    float T = 1.0 - 0.5 * K.w;\n" \
+		"    float m = max(c.r, max(c.g, c.b));\n" \
+		"    if (Expand > 0.5 && K.w > 0.0 && m > T)\n" \
+		"    {\n" \
+		"        float y = min(m, T + (1.0 - T) * 0.996) - T;\n" \
+		"        c *= (T + y / (1.0 - y / (1.0 - T))) / m;\n" \
+		"    }\n" \
+		"    c *= K.x * Tint.rgb;\n" \
+		"    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n" \
+		"    c = max(mix(vec3(l), c, K.z), vec3(0.0));\n" \
+		"    c = 0.18 * pow(c / 0.18, vec3(K.y));\n" \
+		"    m = max(c.r, max(c.g, c.b));\n" \
+		"    if (m > T && K.w > 0.0)\n" \
+		"        c *= (T + (m - T) / (1.0 + (m - T) / (1.0 - T))) / m;\n" \
+		"    c = clamp(c, 0.0, 1.0);\n" \
+		"    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));\n" \
+		"}\n"
+
+	// The picture: the direction of each pixel (camera axes right, down, ahead in the
 	// world; Pr: half the view's width at a distance of 1, and its height
 	// over its width; V: the view on the target), turned by the rotation
-	// (cos, sin), looked up in the panorama; then the look (K: exposure as
-	// a factor, contrast, saturation, roll-off; Tint).
+	// (cos, sin), looked up in the panorama; then the look.
 	static const ANSICHAR* FS =
 		"#version 330 core\n"
 		"uniform sampler2D Sky;\n"
-		"uniform vec4 CX, CY, CZ, Pr, V, Rot, K, Tint;\n"
+		"uniform vec4 CX, CY, CZ, Pr, V, Rot;\n"
 		"uniform float Lod, Expand;\n"
 		"out vec4 Out;\n"
+		MM_SKY_LOOK
 		"void main()\n"
 		"{\n"
 		"    vec2 ndc = (gl_FragCoord.xy - V.xy) / V.zw * 2.0 - 1.0;\n"
 		"    vec3 d = normalize(CX.xyz * (ndc.x * Pr.x) + CY.xyz * (-ndc.y * Pr.x * Pr.y) + CZ.xyz);\n"
 		"    vec2 t = vec2(d.x * Rot.x + d.y * Rot.y, d.y * Rot.x - d.x * Rot.y);\n"
 		"    vec2 uv = vec2(0.5 + atan(t.y, t.x) / 6.28318531, 0.5 + asin(clamp(d.z, -1.0, 1.0)) / 3.14159265);\n"
-		"    vec3 c = max(textureLod(Sky, uv, Lod).rgb, vec3(0.0));\n"
-		"    float T = 1.0 - 0.5 * K.w;\n"
-		"    float m = max(c.r, max(c.g, c.b));\n"
-		"    if (Expand > 0.5 && K.w > 0.0 && m > T)\n"
-		"    {\n"
-		"        float y = min(m, T + (1.0 - T) * 0.996) - T;\n"
-		"        c *= (T + y / (1.0 - y / (1.0 - T))) / m;\n"
-		"    }\n"
-		"    c *= K.x * Tint.rgb;\n"
-		"    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
-		"    c = max(mix(vec3(l), c, K.z), vec3(0.0));\n"
-		"    c = 0.18 * pow(c / 0.18, vec3(K.y));\n"
-		"    m = max(c.r, max(c.g, c.b));\n"
-		"    if (m > T && K.w > 0.0)\n"
-		"        c *= (T + (m - T) / (1.0 + (m - T) / (1.0 - T))) / m;\n"
-		"    c = clamp(c, 0.0, 1.0);\n"
-		"    Out = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);\n"
+		"    Out = vec4(Look(max(textureLod(Sky, uv, Lod).rgb, vec3(0.0)), Expand), 1.0);\n"
+		"}\n";
+
+	// The level's own: what it has drawn, with the look.
+	static const ANSICHAR* FSOwn =
+		"#version 330 core\n"
+		"uniform sampler2D Scene;\n"
+		"out vec4 Out;\n"
+		MM_SKY_LOOK
+		"void main()\n"
+		"{\n"
+		"    vec4 c = texelFetch(Scene, ivec2(gl_FragCoord.xy), 0);\n"
+		"    vec3 l = mix(c.rgb / 12.92, pow((c.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, c.rgb));\n"
+		"    Out = vec4(Look(l, 1.0), c.a);\n"
 		"}\n";
 
 	static GLuint Shader(GLenum Type, const ANSICHAR* Src)
@@ -140,14 +181,9 @@ namespace MMSky
 		return S;
 	}
 
-	static UBOOL Setup()
+	static GLuint Program(const ANSICHAR* Src)
 	{
-		if ( Prog )
-			return 1;
-		if ( bFailed )
-			return 0;
-		bFailed = 1;
-		const GLuint V = Shader(GL_VERTEX_SHADER, VS), F = Shader(GL_FRAGMENT_SHADER, FS);
+		const GLuint V = Shader(GL_VERTEX_SHADER, VS), F = Shader(GL_FRAGMENT_SHADER, Src);
 		if ( !V || !F )
 			return 0;
 		GLuint P = FOpenGLBase::glCreateProgram();
@@ -164,6 +200,23 @@ namespace MMSky
 			debugf(TEXT("MMOpenGL: sky program failed to link"));
 			return 0;
 		}
+		return P;
+	}
+
+	static UBOOL Setup()
+	{
+		if ( Prog )
+			return 1;
+		if ( bFailed )
+			return 0;
+		bFailed = 1;
+		const GLuint P = Program(FS);
+		OwnProg = P ? Program(FSOwn) : 0;
+		if ( !OwnProg )
+			return 0;
+		OScene = FOpenGLBase::glGetUniformLocation(OwnProg, "Scene");
+		OK = FOpenGLBase::glGetUniformLocation(OwnProg, "K");
+		OTint = FOpenGLBase::glGetUniformLocation(OwnProg, "Tint");
 		USky = FOpenGLBase::glGetUniformLocation(P, "Sky");
 		UCX = FOpenGLBase::glGetUniformLocation(P, "CX");
 		UCY = FOpenGLBase::glGetUniformLocation(P, "CY");
@@ -187,7 +240,6 @@ namespace MMSky
 			FOpenGLBase::glDeleteTextures(1, &Tex);
 		Tex = 0;
 		TexW = TexH = 0;
-		Loaded = TEXT("");
 	}
 
 	// Pixels (N channels: 4 floats, or 4 bytes) halved until W x H fits Max.
@@ -215,8 +267,15 @@ namespace MMSky
 	// The file read into Tex. False: Status says why.
 	static UBOOL Load(const FString& Path)
 	{
+		Free();
+		Status = TEXT("");
 		TArray<BYTE> File;
 		FString Kind;
+		if ( GFileManager->FileSize(*Path) < 0 )
+		{
+			Status = TEXT("no such file");
+			return 0;
+		}
 		if ( !appLoadFileToArray(File, *Path) || File.Num() < 16 )
 		{
 			Status = TEXT("could not read the file");
@@ -265,7 +324,6 @@ namespace MMSky
 		else
 			FitTo(B, W, H, Max);
 
-		Free();
 		GLint Prev = 0;
 		FOpenGLBase::glGetIntegerv(GL_TEXTURE_BINDING_2D, &Prev);
 		FOpenGLBase::glGenTextures(1, &Tex);
@@ -298,80 +356,160 @@ namespace MMSky
 		TexW = W;
 		TexH = H;
 		bHigh = F.Num() > 0;
-		Loaded = Path;
-		if ( W != W0 )
-			Status = FString::Printf(TEXT("%ix%i %ls (made %ix%i to fit the graphics card)"), W0, H0, *Kind, W, H);
-		else
-			Status = FString::Printf(TEXT("%ix%i %ls"), W, H, *Kind);
-		debugf(TEXT("MMOpenGL: sky image %ls: %ls"), *Path, *Status);
+		debugf(TEXT("MMOpenGL: sky image %ls: %ix%i %ls%ls"), *Path, W0, H0, *Kind, W != W0 ? *FString::Printf(TEXT(", made %ix%i to fit the graphics card"), W, H) : TEXT(""));
 		return 1;
+	}
+
+	// The look asked for, to the program in use.
+	static void Look(GLint UK2, GLint UTint2)
+	{
+		FOpenGLBase::glUniform4f(UK2, appPow(2.0f, Clamp(Set.Exposure, -16.0f, 16.0f)), Clamp(Set.Contrast, 0.1f, 4.0f), Clamp(Set.Saturation, 0.0f, 4.0f), Clamp(Set.Rolloff, 0.0f, 1.0f));
+		FOpenGLBase::glUniform4f(UTint2, Set.Tint[0], Set.Tint[1], Set.Tint[2], 0.0f);
+	}
+
+	// Is there anything to it?
+	static UBOOL Plain()
+	{
+		return Set.Exposure == 0.0f && Set.Contrast == 1.0f && Set.Saturation == 1.0f && Set.Tint[0] == 1.0f && Set.Tint[1] == 1.0f && Set.Tint[2] == 1.0f;
+	}
+
+	// The sky zones as they were.
+	static void TurnBack(ULevel* L)
+	{
+		// (of another level by now: there is nothing left of them)
+		for ( INT i = 0; i < Turned.Num() && L == TurnedIn; i++ )
+			Turned(i).Zone->Rotation.Yaw = Turned(i).Yaw;
+		Turned.EmptyNoRealloc();
+		TurnedIn = nullptr;
+	}
+
+	static UClass* SkyClass()
+	{
+		static UClass* C = nullptr;
+		if ( !C )
+			C = FindObject<UClass>(ANY_PACKAGE, TEXT("SkyZoneInfo"));
+		return C;
 	}
 
 	// Whether the scene node is the level's sky zone.
 	static UBOOL IsSkyNode(FSceneNode* Frame)
 	{
-		static UClass* SkyClass = nullptr;
 		if ( !Frame || !Frame->Parent || !Frame->Level || !Frame->Level->Model )
 			return 0;
-		if ( !SkyClass )
-			SkyClass = FindObject<UClass>(ANY_PACKAGE, TEXT("SkyZoneInfo"));
 		UModel* M = Frame->Level->Model;
-		if ( !SkyClass || Frame->ZoneNumber <= 0 || Frame->ZoneNumber >= M->NumZones )
+		if ( !SkyClass() || Frame->ZoneNumber <= 0 || Frame->ZoneNumber >= M->NumZones )
 			return 0;
 		AZoneInfo* Z = M->Zones[Frame->ZoneNumber].ZoneActor;
-		return Z && Z->IsA(SkyClass);
+		return Z && Z->IsA(SkyClass());
 	}
 }
 
-// Once a frame (Lock): not drawn yet.
-void MMSkyFrame()
+// The sky as the custom shaders ask for it (nullptr: as it is), once a frame.
+void MMSkySet(const FMMSky* Now)
 {
-	MMSky::bDrawn = 0;
-	MMSky::bChecked = 0;
-	MMSky::LastFrame = nullptr;
-	GMMSkyOnNow = 0;
+	MMSky::bOn = Now != nullptr;
+	if ( Now )
+		MMSky::Set = *Now;
 }
 
-// Whether the sky is replaced now: on, an image loaded (read now if
-// SkyImage changed), the OpenGL 3 path.
+const TCHAR* MMSkySay()
+{
+	return *MMSky::Status;
+}
+
+// The picture is let go of.
+void MMSkyDrop()
+{
+	MMSky::bOn = 0;
+	MMSky::Free();
+	MMSky::Tried = TEXT("");
+	MMSky::Status = TEXT("");
+}
+
+// Once a frame (Lock): not drawn yet. The level's own sky is turned.
+void UOpenGLRenderDevice::MMSkyFrame()
+{
+	using namespace MMSky;
+	MMSkyDone();
+	bDrawn = 0;
+	bChecked = 0;
+	bAdjust = 0;
+	bInSky = 0;
+	LastFrame = nullptr;
+	GMMSkyOnNow = 0;
+	ULevel* L = Viewport && Viewport->Actor ? Viewport->Actor->XLevel : nullptr;
+	if ( !bOn || Set.Rotation == 0.0f || !L || GMMOnline || GIsEditor || !SkyClass() || MMSkyWanted() )
+		return;
+	TurnedIn = L;
+	for ( INT i = 0; i < L->Actors.Num(); i++ )
+		if ( L->Actors(i) && L->Actors(i)->IsA(SkyClass()) )
+		{
+			FTurned& T = Turned(Turned.Add());
+			T.Zone = L->Actors(i);
+			T.Yaw = T.Zone->Rotation.Yaw;
+			T.Zone->Rotation.Yaw -= appRound(Set.Rotation * 65536.0f / 360.0f);   // (the way a picture turns)
+		}
+}
+
+// The world is drawn: the sky zones are as they were.
+void UOpenGLRenderDevice::MMSkyDone()
+{
+	if ( MMSky::Turned.Num() )
+		MMSky::TurnBack(Viewport && Viewport->Actor ? Viewport->Actor->XLevel : nullptr);
+}
+
+// Whether the sky is replaced now: asked for, the image loaded (read now if it is
+// another one, or has been saved again), the OpenGL 3 path.
 UBOOL UOpenGLRenderDevice::MMSkyWanted()
 {
 	using namespace MMSky;
-	// (not in a net game: an image in place of the sky could show what the
-	// level's own sky hides)
-	if ( !SkyOn || GMMOnline || GIsEditor || GetContextType() != CONTEXTTYPE_GL3 || SkyImage.Len() == 0 )
+	if ( !bOn || !Set.File.Len() || GMMOnline || GIsEditor || GetContextType() != CONTEXTTYPE_GL3 )
 		return 0;
-	const FString Path = *SkyImage;
-	if ( Tex && Loaded == Path )
-		return 1;
-	if ( Tried == Path )
-		return 0;
-	Tried = Path;
-	return Load(Path);
+	if ( Tried != Set.File || TriedStamp != Set.Stamp || TriedSize != Set.Size )
+	{
+		Tried = Set.File;
+		TriedStamp = Set.Stamp;
+		TriedSize = Set.Size;
+		if ( !Load(Set.File) )
+			debugf(TEXT("MMOpenGL: sky image %ls: %ls"), *Set.File, *Status);
+	}
+	return Tex != 0;
 }
 
 // Every draw, first (OpenGL.cpp), with the scene node it draws for: true
 // if it is left out - the sky is replaced and the node is the level's sky
 // zone. The first draw of the frame for any other node draws the image
-// first, behind it. (Not at SetSceneNode: the engine does not always set
+// first, behind it; or, with no image, the sky that has just been drawn gets its
+// look. (Not at SetSceneNode: the engine does not always set
 // the node again after Lock before it draws, nor for each node it draws.)
 UBOOL UOpenGLRenderDevice::MMSkyBefore(const FSceneNode* Frame)
 {
 	using namespace MMSky;
-	if ( !SkyOn || !Frame )
+	if ( !bOn || !Frame )
 		return 0;
 	if ( !bChecked )
 	{
 		bChecked = 1;
-		GMMSkyOnNow = MMSkyWanted() && !GMMWirePending && !GMMWireNow && !GMMMatte;
+		const UBOOL bCan = !GMMWirePending && !GMMWireNow && !GMMMatte;
+		GMMSkyOnNow = MMSkyWanted() && bCan;
+		bAdjust = !GMMSkyOnNow && bCan && !Plain() && !GMMOnline && !GIsEditor && GetContextType() == CONTEXTTYPE_GL3;
 	}
-	if ( !GMMSkyOnNow )
+	if ( !GMMSkyOnNow && !bAdjust )
 		return 0;
 	if ( Frame != LastFrame )
 	{
 		LastFrame = Frame;
 		LastSkip = IsSkyNode(const_cast<FSceneNode*>(Frame));
+		if ( bAdjust && LastSkip != bInSky )
+		{
+			bInSky = LastSkip;
+			if ( !bInSky )
+				MMSkyAdjust();
+			MMTagSky(bInSky);
+		}
 	}
+	if ( bAdjust )
+		return 0;
 	if ( !LastSkip && !bDrawn )
 	{
 		bDrawn = 1;
@@ -424,11 +562,10 @@ void UOpenGLRenderDevice::MMSkyDraw(FSceneNode* Frame)
 	FOpenGLBase::glUniform4f(UCZ, C.ZAxis.X, C.ZAxis.Y, C.ZAxis.Z, 0.0f);
 	FOpenGLBase::glUniform4f(UPr, m_RProjZ, m_Aspect, 0.0f, 0.0f);
 	FOpenGLBase::glUniform4f(UV, VX, VY, VW, VH);
-	const FLOAT Turn = SkyRotation * PI / 180.0f;
+	const FLOAT Turn = Set.Rotation * PI / 180.0f;
 	FOpenGLBase::glUniform4f(URot, appCos(Turn), appSin(Turn), 0.0f, 0.0f);
 	FOpenGLBase::glUniform1f(UExpand, bHigh ? 0.0f : 1.0f);
-	FOpenGLBase::glUniform4f(UK, appPow(2.0f, Clamp(SkyExposure, -16.0f, 16.0f)), Clamp(SkyContrast, 0.1f, 4.0f), Clamp(SkySaturation, 0.0f, 4.0f), Clamp(SkyRolloff, 0.0f, 1.0f));
-	FOpenGLBase::glUniform4f(UTint, Clamp(SkyTintR, 0.0f, 255.0f) / 255.0f, Clamp(SkyTintG, 0.0f, 255.0f) / 255.0f, Clamp(SkyTintB, 0.0f, 255.0f) / 255.0f, 0.0f);
+	Look(UK, UTint);
 	// The level of detail: the image's texels (up and down, TexH over half a
 	// turn) per pixel of the view at its middle - a big panorama seen small
 	// is read from its smaller copies, without the sparkle of skipped texels.
@@ -447,37 +584,74 @@ void UOpenGLRenderDevice::MMSkyDraw(FSceneNode* Frame)
 	FOpenGLBase::glColorMask(Mask[0], Mask[1], Mask[2], Mask[3]);
 }
 
-// MOVIESKY [RELOAD]: what the sky image is (read again with RELOAD).
-UBOOL UOpenGLRenderDevice::MMSkyExec(const TCHAR* Cmd, FOutputDevice& Ar)
+// The look laid on what the level's own sky has drawn: the pixels tagged as the sky's.
+void UOpenGLRenderDevice::MMSkyAdjust()
 {
 	using namespace MMSky;
-	if ( !ParseCommand(&Cmd, TEXT("MOVIESKY")) )
-		return 0;
-	if ( ParseCommand(&Cmd, TEXT("RELOAD")) )
+	const INT b = Offscreen.CurrentBuffer;
+	if ( b < 0 || b >= FOffscreen::Buffers || !Offscreen.RenderTarget[b].IsValid() || !Setup() )
+		return;
+	FlushDrawBuffers();
+	const INT S = Max<INT>((INT)Offscreen.RenderTargetScale, 1), W = Offscreen.Width * S, H = Offscreen.Height * S;
+	const GLuint Scene = Offscreen.RenderTarget_MSAA[b].IsValid() ? Offscreen.RenderTarget_MSAA[b].FBO : Offscreen.RenderTarget[b].FBO;
+	const GLint Format = (GLint)Offscreen.ColorAttachment[b].Texture.Format;
+	FMMKeep Keep(Vao);
+	FOpenGLBase::glActiveTexture(GL_TEXTURE0);
+	if ( !OwnFbo || OwnW != W || OwnH != H || OwnFormat != Format )
 	{
-		Tried = TEXT("");
-		Free();
+		if ( OwnTex ) FOpenGLBase::glDeleteTextures(1, &OwnTex);
+		if ( OwnFbo ) FOpenGLBase::glDeleteFramebuffers(1, &OwnFbo);
+		FOpenGLBase::glGenTextures(1, &OwnTex);
+		FOpenGLBase::glBindTexture(GL_TEXTURE_2D, OwnTex);
+		FOpenGLBase::glTexImage2D(GL_TEXTURE_2D, 0, Format, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		FOpenGLBase::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		FOpenGLBase::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		FOpenGLBase::glGenFramebuffers(1, &OwnFbo);
+		FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, OwnFbo);
+		FOpenGLBase::glFramebufferTexture2D(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, OwnTex, 0);
+		OwnW = W;
+		OwnH = H;
+		OwnFormat = Format;
 	}
-	if ( GetContextType() != CONTEXTTYPE_GL3 || !GL || GL->Context != FOpenGLBase::CurrentContext )
-	{
-		Ar.Logf(TEXT("MMOpenGL: sky: the renderer is not ready yet"));
-		return 1;
-	}
-	if ( SkyImage.Len() == 0 )
-	{
-		Ar.Logf(TEXT("MMOpenGL: sky: no image set"));
-		return 1;
-	}
-	// (also while off: read now, so the tab can say whether it will work)
-	const FString Path = *SkyImage;
-	if ( !(Tex && Loaded == Path) && Tried != Path )
-	{
-		Tried = Path;
-		Load(Path);
-	}
-	if ( Tex && Loaded == Path )
-		Ar.Logf(TEXT("MMOpenGL: sky: %ls%ls"), *Status, GMMOnline ? TEXT(" (not in a net game)") : SkyOn ? TEXT("") : TEXT(" (off)"));
-	else
-		Ar.Logf(TEXT("MMOpenGL: sky: not loaded - %ls"), *Status);
-	return 1;
+	FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, Scene);
+	FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER_EXT, OwnFbo);
+	FOpenGLBase::glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, Scene);
+	FOpenGLBase::glViewport(0, 0, W, H);
+	FOpenGLBase::glDepthMask(GL_FALSE);
+	FOpenGLBase::glEnable(GL_STENCIL_TEST);
+	FOpenGLBase::glStencilFunc(GL_EQUAL, SKYTAG, SKYTAG);
+	FOpenGLBase::glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+	FOpenGLBase::glUseProgram(OwnProg);
+	FOpenGLBase::glBindTexture(GL_TEXTURE_2D, OwnTex);
+	FOpenGLBase::glUniform1i(OScene, 0);
+	Look(OK, OTint);
+	FOpenGLBase::glDrawArrays(GL_TRIANGLES, 0, 3);
+	// (the tag is gone with it: a mirror may have the sky in it as well)
+	FOpenGLBase::glDisable(GL_STENCIL_TEST);
+	FOpenGLBase::glStencilMask(SKYTAG);
+	FOpenGLBase::glClearStencil(0);
+	FOpenGLBase::glClear(GL_STENCIL_BUFFER_BIT);
+	FOpenGLBase::glStencilMask(0xFF);
+}
+
+// The renderer's textures go (another resolution, or its end): made again when
+// next needed.
+void UOpenGLRenderDevice::MMSkyExit()
+{
+	using namespace MMSky;
+	MMSkyDrop();
+	if ( Prog )
+		FOpenGLBase::glDeleteProgram(Prog);
+	if ( OwnProg )
+		FOpenGLBase::glDeleteProgram(OwnProg);
+	if ( OwnTex )
+		FOpenGLBase::glDeleteTextures(1, &OwnTex);
+	if ( OwnFbo )
+		FOpenGLBase::glDeleteFramebuffers(1, &OwnFbo);
+	if ( Vao )
+		FOpenGLBase::glDeleteVertexArrays(1, &Vao);
+	Prog = OwnProg = OwnTex = OwnFbo = Vao = 0;
+	OwnW = OwnH = 0;
+	bFailed = 0;
 }

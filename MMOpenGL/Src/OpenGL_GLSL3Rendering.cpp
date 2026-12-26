@@ -1497,7 +1497,8 @@ void UOpenGLRenderDevice::BlitFramebuffer_GLSL3()
 	FOpenGLBase::glBindFramebuffer(GL_FRAMEBUFFER_EXT, GMMPresentFBO); // MMOpenGL: the window, or the DXGI stage
 
 	// MMOpenGL: MOVIERES renders into its own buffer, letterboxed here
-	const UBOOL ResCapture = MMResBlitPrepare();
+	// (the second time it is only for the window: MM_Aside.cpp)
+	const UBOOL ResCapture = MMResBlitPrepare() && !MMAsideShowing();
 	if ( GMMResActive )
 		MMResBlitViewport();
 	else if ( Viewport->PhysicalSizeX > 0 && Viewport->PhysicalSizeY > 0 &&
@@ -1523,6 +1524,17 @@ void UOpenGLRenderDevice::BlitFramebuffer_GLSL3()
 		ProgramID |= FGL::Program::AlphaTest;
 	else if ( Offscreen.RenderTargetScale >= 4 )
 		ProgramID |= FGL::Program::AlphaHack;
+	// MMOpenGL: the grade leaves the game's windows alone (MM_Aside.cpp)
+	const GLuint Windows = (ProgramID & FGL::Program::ColorCorrection) ? MMWindowsMask() : 0;
+	GLint WasBound = 0;
+	if ( Windows )
+	{
+		ProgramID |= FGL::Program::Texture1;
+		FOpenGLBase::glActiveTexture(GL_TEXTURE1);
+		FOpenGLBase::glGetIntegerv(GL_TEXTURE_BINDING_2D, &WasBound);
+		FOpenGLBase::glBindTexture(GL_TEXTURE_2D, Windows);
+		FOpenGLBase::glActiveTexture(GL_TEXTURE0);
+	}
 	GL3->SetProgram(ProgramID, nullptr);
 	GL3->SetVertexArrayBufferless();
 
@@ -1531,9 +1543,16 @@ void UOpenGLRenderDevice::BlitFramebuffer_GLSL3()
 
 	// TODO: Use a single triangle with Scissor test
 	FOpenGLBase::glDrawArrays(GL_TRIANGLE_FAN, 0, 3);
+	if ( Windows )
+	{
+		FOpenGLBase::glActiveTexture(GL_TEXTURE1);
+		FOpenGLBase::glBindTexture(GL_TEXTURE_2D, (GLuint)WasBound);
+		FOpenGLBase::glActiveTexture(GL_TEXTURE0);
+	}
 
-	// Invalidate contents of FBO texture attachment.
-	if ( FOpenGLBase::SupportsDataInvalidation )
+	// Invalidate contents of FBO texture attachment. (MMOpenGL: not if it is
+	// wanted once more, MM_Aside.cpp)
+	if ( FOpenGLBase::SupportsDataInvalidation && !MMAsideAny() )
 		FOpenGLBase::glInvalidateTexImage(Offscreen.ColorAttachment[i].Texture.Texture, 0);
 
 	MainFramebuffer_Locked = 0;

@@ -26,7 +26,7 @@ struct FTransTexture;
 	Background layers (MM_Background.cpp): pictures drawn alongside the frame.
 -----------------------------------------------------------------------------*/
 
-enum { MM_BG_MATTE = 0, MM_BG_WIRE = 1, MM_BG_FILL = 2, MM_BG_LAYERS = 3 };
+enum { MM_BG_MATTE = 0, MM_BG_FILL = 1, MM_BG_LAYERS = 2 };
 
 struct FMMBgLayer
 {
@@ -50,9 +50,7 @@ struct FMMBgLayer
 extern FMMBgLayer GMMBg[MM_BG_LAYERS];
 extern INT GMMBgBound;              // layer currently bound for drawing, -1 for the frame
 
-UBOOL    MMWireHasEdges();          // outlines waiting for the wire layer or frame (MM_Wire.cpp)
 void     MMBgFrame();
-void     MMSkyFrame();               // per frame: which layers are active
 void     MMBgReset();
 uint8_t* MMBgReadLast(INT L, INT& OutW, INT& OutH, INT FallW, INT FallH);
 
@@ -67,9 +65,33 @@ extern UBOOL  GMMNoSwap;            // MOVIESWAP 0: frames not presented during 
 enum { MMPROF_LOCK, MMPROF_UNLOCK, MMPROF_CAPTURED, MMPROF_END };
 void   MMProfMark(INT Stage);
 UBOOL  MMShowThisFrame();           // whether this frame is presented (MOVIESWAP, and the unpaced take's limit)
+UBOOL  MMShowSoon();                // the same, asked before its end
+extern INT    GMMShow;              // the answer, -1: not worked out in this frame yet
+UBOOL  MMTakeOn();                  // a take runs (not a live recording)
+// What the window shows of a take and its file has not (MM_Aside.cpp)
+extern INT    GMMAside;             // what is drawn now: 0 as ever, 1 aside, 2 aside and not shown, so left out
+extern UBOOL  GMMAsideWorld;        // some of the world's sprites are
+void   MMAsideFrame();
+UBOOL  MMAsideAny();
+UBOOL  MMAsideShowing();
+void   MMAsidePause(UViewport* Viewport, UBOOL On);
+GLuint MMWindowsMask();             // where the game's windows are, which the grade leaves alone (0: none)
 UBOOL  MMTimeUnpaced();             // a take on the take clock held to no pace (Fast as possible: MM_Time.cpp)
 extern UBOOL  GMMHideHud;           // MOVIEHUD 0: nothing after the world except menus/console
 extern UBOOL  GMMWorldDone;         // EndFlash reached this frame
+enum { MM_MAX_PASSES = 64 };        // of a take: its rows, and one for each custom shader
+// The gun in the hand as this frame has it: how far it reaches from the eye (0: there is none),
+// and its left, top, right and bottom in the picture, each at a distance of 1.
+struct FMMGun { FLOAT Reach, X0, Y0, X1, Y1; };
+extern FMMGun GMMGun;
+void          MMGunDrawn();         // the mesh about to be drawn is of it
+extern UBOOL  GMMNoMips;            // textures uploaded now have no mipmaps made (MM_Mips.cpp)
+// For the length of a tile's draw: the HUD's and the menus' textures.
+struct FMMNoMips
+{
+	FMMNoMips()  { GMMNoMips = GMMWorldDone; }
+	~FMMNoMips() { GMMNoMips = 0; }
+};
 extern UBOOL  GMMBloomFaint;        // additive draws drop their dim parts (bloom's tagging draw: MM_Bloom.cpp)
 extern UBOOL  GMMSpriteNow;         // SpriteNoStack at work: the world's translucent sprites go to a layer of their own (MM_Sprites.cpp)
 extern UBOOL  GMMReadSkip;          // MOVIEREADBACK 0: frames are not read back as they are made (a take
@@ -105,6 +127,7 @@ extern UBOOL  GMMDepthViewShown;    // depth view drawn; later 2D draws are drop
 
 UBOOL  MMCaptureOn();
 DOUBLE MMTimeLockedFPS();           // MM_Time.cpp
+UBOOL  MMOpenFolder(const FString& Folder);   // shown in the system's file manager (MM_Capture.cpp)
 
 /*-----------------------------------------------------------------------------
 	Wireframe (MM_Wire.cpp).
@@ -114,29 +137,169 @@ void MMMeshDetailFrame(class URenderBase* Render, INT Level, class ULevel* World
 extern INT    GMMDetail, GMMDetailForce;   // meshes at full detail: 0 off, 1 pawns, 2 all (this frame; asked for by MOVIEDETAIL)
 extern INT    GMMMeshTris, GMMMeshTrisLast; // mesh triangles drawn this frame, and in the last
 void MMWhere(class UViewport* V);
+void MMTakeDraw(class UViewport* V, UBOOL Begin);   // from the end of Lock to the start of Unlock: see "The same take twice", MM_Time.cpp
+void MMTakeWorld(UBOOL Begin);                      // from the world's first node to EndFlash: the same
 extern UBOOL  GMMOnline;            // a net game, as client or host, and no demo played: no sky image, none of the game's code changed (MM_Time.cpp)
 extern UBOOL  GMMInDemo;            // a demo is being played: the film commands and the actor hook only then (MM_Time.cpp)
 UBOOL MMDemoPlaying(class UViewport* V);
+UBOOL MMAlone(class UViewport* V);       // a level of one's own: no server, no other player's, no demo played (MM_Time.cpp)
 UBOOL MMFilmCommand(const TCHAR* Cmd);   // (MM_Time.cpp)
+UBOOL MMShaderCommand(const TCHAR* Cmd);
+// Seconds of film (MM_Time.cpp), and the demo's own time (MM_Players.cpp)
+DOUBLE MMFilmTime();
+DOUBLE MMTexClock();                // the clock animated textures without a frame rate go by
+DOUBLE MMDemoNow(ULevel* Level);
+// The engine's own functions, for another file's hook (MM_Time.cpp): one by its
+// exported name, the slot for it in an object's table of functions, a pointer
+// written there.
+void*  MMEngineExport(const char* WinName, const char* NixName);
+void** MMFindSlot(UObject* Obj, void* Fn);
+UBOOL  MMPokeSlot(void** Slot, void* Value);
+// Textures of the game's shown as other pictures, for custom shaders (MM_Swaps.cpp)
+extern INT    GMMSwaps;
+UBOOL         MMIsPicture(const FString& Name);      // a picture's file, not a texture's name
+void          MMSwapsClear();
+void          MMSwapsFrame();
+FString       MMSwapAdd(const FString& What, const FString& With);
+UTexture*     MMSwapStand(const FString& With, FString& Why);
+FTextureInfo* MMSwapFor(FTextureInfo* Info, UBOOL bMasked, URenderDevice* RenDev);
+// Meshes of the game's shown as others, for custom shaders (MM_Meshes.cpp)
+extern INT    GMMMeshSwaps;
+void          MMMeshesClear();
+void          MMMeshesFrame(ULevel* Level);
+INT           MMMeshAdd(const FString& What, const FString& As, UBOOL Player, UTexture* const* Stand);
+FString       MMMeshSay(INT i);
+FString       MMMeshSlots(const FString& What, const FString& As, UBOOL Player, ULevel* Level);
+DWORD         MMMeshUses(class UMesh* Mesh);
+class APlayerReplicationInfo* MMPlayerOf(const class AActor* A);
+struct FMMMeshPut
+{
+	class AActor*   A;            // who has another mesh now, or null
+	class UMesh*    Mesh;
+	class UTexture* Skin;
+	class UTexture* Texture;
+	class UTexture* MultiSkins[8];
+	FLOAT    DrawScale;
+	FVector  PrePivot;
+	UBOOL    bEnviro;
+	FName    AnimSequence;
+	FLOAT    AnimFrame;
+	FMMMeshPut() : A(nullptr) {}
+	FMMMeshPut(class AActor* Of);
+	~FMMMeshPut();
+	void Put(class AActor* Of, const void* How);   // (as one swap of MM_Meshes.cpp's has it)
+	void Shape(class UMesh* To, const class AActor* Like, const void* How, UBOOL bShines);
+};
+// What is in the middle of the picture, by name, for their settings, and who is
+// called what (MM_Look.cpp)
+extern INT    GMMLook;
+void          MMLookFrame();
+void          MMLookDrop();
+void          MMLookFacet(const FSceneNode* Frame, const FSurfaceFacet& Facet);
+void          MMLookPoly(const FSceneNode* Frame, struct FTransTexture* const* Pts, INT Num);
+void          MMLookTris(const FSceneNode* Frame, const struct FTransTexture* Pts, INT Num);
+FString       MMLookMiddle();
+FString       MMLookWorn(UViewport* Viewport);
+class AActor* MMWatched(UViewport* Viewport);
+UBOOL         MMPlayerNamed(ULevel* Level, const FString& Names, const class APlayerReplicationInfo* Who);
+// The view shaken by hits, for custom shaders (MM_Shake.cpp)
+struct FMMShake
+{
+	enum { KINDS = 16 };
+	INT     Motion;
+	FLOAT   Strength, Length, Ease, Speed, Move, Turn, Reach, Walls, Build, Limit;   // 1 = 100 percent
+	UBOOL   Free, Eyes;           // in which views
+	INT     Who;                  // whose hits: 0 everybody's, 1 the recorder's, 2 those named
+	FString Names;
+	FLOAT   Kind[KINDS];          // each weapon's
+};
+void          MMShakeFrame(UViewport* Viewport, const FMMShake* Set, FLOAT Went, FLOAT WentTrial, UBOOL bAgain, UBOOL bAsk = 0);
+class APlayerReplicationInfo* MMWhose(ULevel* Level, INT Kind, const FVector& At);
+void          MMShakeTest(const TCHAR* Which);
+UBOOL         MMShakeOn();
+UBOOL         MMShakeView(UViewport* Viewport, FVector& Location, FRotator& Rotation);
+// The sky as a picture or adjusted, for a custom shader with //@sky (MM_Sky.cpp)
+struct FMMSky
+{
+	FString File;                 // a panorama, with its path; empty: the level's own sky
+	SQWORD  Stamp;                // it is read again when this or its size changes
+	INT     Size;
+	FLOAT   Exposure, Contrast, Saturation, Rotation, Rolloff;
+	FLOAT   Tint[3];              // 0 to 1
+};
+void          MMSkySet(const FMMSky* Set);   // nullptr: the level's own
+const TCHAR*  MMSkySay();                    // what is wrong with the picture, or nothing
+void          MMSkyDrop();
+// Bloom, for a custom shader with //@bloom (MM_Bloom.cpp)
+struct FMMBloom
+{
+	enum { LAYERS = 3 };
+	struct FLayer
+	{
+		UBOOL On;
+		FLOAT Intensity, Threshold, Softness, Radius, Anamorphic;
+		FLOAT Tint[3];            // 0 to 1
+		INT   Blend;              // 0 screen, 1 add, 2 light
+		INT   Source;             // what it glows from: 0 everything, 1 the world, 2 meshes, 3 sprites
+	};
+	FLayer Layer[LAYERS];
+	FLOAT  Rolloff;
+	INT    View;                  // 0 the picture, 1 the glow alone, 2 no glow on the left half
+};
+UBOOL         MMShadersBloomTags();          // one of them that is on glows from a source of its own (MM_Shaders.cpp)
+// The view on its way into the game's URender (MM_View.cpp)
+void          MMViewFrame(UViewport* Viewport);
+void          MMViewExit();
+// The pictures of an animated sprite faded into one another, in demos only (MM_Fades.cpp)
+extern UBOOL  GMMFades, GMMFading;
+void          MMFadeBegin(class AActor* Of, UViewport* Viewport);
+void          MMFadeEnd();
+FTextureInfo* MMFadeFor(FTextureInfo* Info, DWORD PolyFlags, UBOOL bMaskedStorage, URenderDevice* RenDev);
+void          MMFadesFrame(UViewport* Viewport);
+UBOOL         MMFadesExec(const TCHAR* Cmd, FOutputDevice& Ar);
+// Smooth players and animations, in demos only (MM_Players.cpp, MM_Poses.cpp)
+UBOOL MMPlayersExec(const TCHAR* Cmd, FOutputDevice& Ar, UViewport* Viewport);
+void  MMPlayersFrame(UViewport* Viewport);
+void  MMPlayersBack(ULevel* Level);
+UBOOL MMPosesExec(const TCHAR* Cmd, FOutputDevice& Ar);
+void  MMPosesFrame(UViewport* Viewport);
+void  MMPosesExit();
 UBOOL MMDetailExec(const TCHAR* Cmd, FOutputDevice& Ar, INT MeshDetail);   // MOVIEDETAIL (MM_ActorHook.cpp)
 extern INT    GMMXRayFrames;
-extern UBOOL  GMMWire;              // MOVIEWIRE 1
-extern UBOOL  GMMWireNow;           // drawing a wireframe world now (frame or layer)
-extern UBOOL  GMMWirePending;       // wireframe frame starts at the first scene node
-extern INT    GMMWireKind[5];       // world, meshes/decals, sprites, weapon, players: 0 lines, 1 solid, 2 hidden
-extern INT    GMMWireSurf[4];       // normal, masked, translucent, modulated: 0 filled+outline, 1 outline, 2 hidden
-extern INT    GMMWirePlayerTag;     // fallback player detection by the WireTag skin (1 players, 2 others)
-extern UTexture* GMMWireTagTex;
+extern UBOOL  GMMXRayTagged;        // this frame's world is tagged
+// The world as lines and plain surfaces, for a custom shader with //@wire (MM_Wire.cpp)
+struct FMMWire
+{
+	enum { SHADED_LINES, SHADED, LINES, NORMAL, HIDDEN };                           // how a thing is drawn
+	enum { FACING, ONE_COLOUR, ONE_LIGHT, LEVEL_LIGHT, TEXTURES };                  // what a surface's colour goes by
+	enum { PLAYERS, GUN, PICKUPS, OTHERS, MODELS };
+	INT    World, Shade;
+	FPlane Floor, Wall, Ceiling, Colour;
+	FLOAT  Soften;                // 0 to 1: how gradually floors, walls and ceilings change into one another
+	FLOAT  LightTurn, LightHeight, LightStrength;   // degrees, and 0 to 1
+	INT    Holes, Glass;          // surfaces with holes in their texture, and see-through ones
+	struct { INT As; FPlane Colour; } Model[MODELS];
+	INT    ModelShade;            // ONE_COLOUR, ONE_LIGHT or LEVEL_LIGHT
+	UBOOL  Teams;                 // players and flags in their team's colour
+	FPlane Line;
+	UBOOL  TextureLines;          // each in the colour of its texture
+	FLOAT  Width;                 // pixels
+	UBOOL  Borders;               // lines between two surfaces of one flat face too
+	UBOOL  Quads;                 // models: none between two triangles that make one
+	FPlane Back;
+	UBOOL  Effects;               // sprites and see-through models as the game draws them
+	FLOAT  Fade;                  // so many units away everything has FadeColour; 0: never
+	FPlane FadeColour;
+};
+void          MMWireAs(const FMMWire* W);   // from the frame that begins now on; nullptr: as ever
+UBOOL         MMWireQuads();
+extern UBOOL  GMMWire;              // this frame is one
+extern UBOOL  GMMWireNow;           // ... and its world is being drawn
+extern UBOOL  GMMWirePending;       // it starts at the first scene node
 extern UBOOL  GMMWireChild;         // scene node is a child (sky, mirror, warp zone)
-extern UBOOL  GMMWireStrip;         // draw without its blend flags
-extern FPlane GMMWireLine, GMMWireBack;
-extern FLOAT  GMMWireWidth;
-extern UBOOL  GMMWireQuads;         // mesh outlines as quads (MM_Wire.cpp works them out)
-extern UBOOL  GMMWireDecals;
-extern FLOAT  GMMWireMergeAngle;    // degrees: flatter neighbours share no line
-extern UBOOL  GMMWireSurfs;         // merge across surfaces
+extern DWORD  GMMWireStrip;         // draw without these of its flags
+FPlane        MMExactColour(const FPlane& C, UBOOL bBlit, const FPlane& Gamma);   // what to draw for the screen to show C
 
-constexpr DWORD MMWireBlend = PF_Masked | PF_Translucent | PF_Modulated | PF_AlphaBlend;
 constexpr DWORD MMSeeThrough = PF_Translucent | PF_Modulated | PF_Highlighted | PF_AlphaBlend;   // drawn over what is behind
 
 UBOOL MMWireColourIs(INT Colour);
@@ -176,12 +339,14 @@ void  MMGpuFillMotionReset();
 UBOOL MMFillExec(const TCHAR* Cmd, FOutputDevice& Ar, UBOOL bGL3);
 
 extern AActor* GMMDrawActor;        // actor whose mesh is being drawn, or null
+UBOOL          MMGunActor(const class UViewport* Viewport);   // it is a gun in the hand, shown by a mod
 // Brighter pawns (MM_ActorHook.cpp): the points to draw, lit copies or the ones given.
 FTransTexture*  MMPawnLightTris(FTransTexture* Pts, INT NumPts, DWORD PolyFlags, FLOAT Brightness);
 FTransTexture** MMPawnLightPoly(FTransTexture** Pts, INT NumPts, DWORD PolyFlags, FLOAT Brightness);
 extern UBOOL   GMMActorHookOk;
 
 UBOOL MMActorHookInstall();
+UBOOL MMSpriteHookInstall();        // the calls that draw sprites, for MM_Fades.cpp
 void  MMActorHookUninstall();
 
 /*-----------------------------------------------------------------------------
@@ -189,8 +354,6 @@ void  MMActorHookUninstall();
 -----------------------------------------------------------------------------*/
 
 extern UBOOL  GMMGradeOff;          // MOVIEGRADE 0
-extern INT    GMMBloomPass;         // bloom layer shown alone, -1 none
-extern INT    GMMView;              // 0 final, 1 glow alone, 2 split
 
 UBOOL MMPicturePure();
 void  MMGpuLook(FMMBgLayer& B, INT W, INT H, UBOOL bCC, const FPlane& CC, const FPlane& GA, const FPlane& GB, const FPlane& GC);

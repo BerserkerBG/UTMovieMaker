@@ -8,7 +8,7 @@ class BM_DepthPanel extends BM_Kit;
 
 var UWindowCheckbox CbEnable;
 var UWindowSmallButton BDefaults;
-var bool bOurs;                 // the renderer is ours (MMOpenGL or MMD3D11)
+var bool bOurs;                 // the renderer is ours (MMOpenGL)
 var int AskWait;                // frames until the renderer is asked again
 
 function Created()
@@ -17,8 +17,7 @@ function Created()
 
 	CbEnable = AddCheck("Enable",
 		"Shows the world as a depth map. Demos only.");
-	AddNote();
-	AddKeyRow(5, "Keybind that switches the depth view on and off while a demo plays.");
+	AddKeyRow(4, "Depth view on and off.");
 	NextY += 2;
 
 	AddHead("Range");
@@ -36,7 +35,7 @@ function Created()
 		"Near = white at Near, black at Far. Far = inverted.");
 	NextY += 6;
 	BDefaults = AddButton("Reset to Defaults",
-		"Reset to default settings on the current tab.");
+		"Reset to default settings on the current tab. The keybind stays.");
 	Built();
 }
 
@@ -81,8 +80,6 @@ function Save()
 
 function SyncMore()
 {
-	local BM_Core C;
-	local string S;
 	local bool bExr;
 
 	SyncCheck(CbEnable, class'BM_DepthSettings'.default.bEnabled);
@@ -100,25 +97,7 @@ function SyncMore()
 	else
 		AskWait--;
 	// only with a demo and MMOpenGL: without them, all of it locked
-	bAllOff = !bOurs || NoDemo();
-	if (Note == None)
-		return;
-	C = class'BM_Keeper'.static.CoreOf(Root);
-	if (!bOurs)
-		S = "Depth maps need the" @ class'MM_Core'.static.RendererNames(GetPlayerOwner()) @ "renderer.";
-	else if (C == None || C.Spec == None)
-		S = "Mattes work only with demos. No demo is currently playing.";
-	else if (class'BM_PassSettings'.default.bInTake)
-		S = "A take with passes: the view is off while it runs.";
-	else if (class'BM_DepthSettings'.default.bEnabled)
-		S = "A demo is playing. The depth view is on.";
-	else
-		S = "A demo is playing. The depth view is off.";
-	Note.SetText(S);
-	if (bOurs)
-		Note.SetTextColor(Ink);
-	else
-		Note.SetTextColor(Red);
+	LockDemoOnly("Depth Map", bOurs);
 }
 
 function Act(UWindowDialogControl C, byte E)

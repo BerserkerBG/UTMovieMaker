@@ -129,6 +129,7 @@ INT ALAudioSoundInstance::Update( const ALAudioSoundInstance::UpdateParams& Para
 				&& (!Pawn || (!Pawn->bFire && !Pawn->bAltFire)) )
 			{
 				SoundFlags &= (~SF_LoopingSource);
+				alSourcei( SourceID, AL_LOOPING, AL_FALSE); // let it play out instead of looping forever
 				if ( Sound == Weapon->CockingSound
 					|| Sound == Weapon->FireSound
 					|| Sound == Weapon->AltFireSound )

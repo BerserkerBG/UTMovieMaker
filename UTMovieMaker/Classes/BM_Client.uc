@@ -1,9 +1,10 @@
 //=============================================================================
 // BM_Client - the inside of the UTMovieMaker window: Movie Maker (the takes),
 // Render Settings (Video Settings, MMOpenGL's, and Audio Settings,
-// MMOpenAL's), Matte (Alpha Matte and Depth Map), Effects (X-Ray, Wireframe,
-// Echo Repeater) and About - Render Settings, Matte and Effects with tabs of
-// their own (BM_GroupPage) - and under them the demo's timeline (BM_Footer), whichever
+// MMOpenAL's), Compositing (udemo Matte: Alpha Matte, Depth Map, Clean Plate;
+// udemo Effects: X-Ray, Echo Repeater; Custom Shaders), Extras (the demo's playback)
+// and About - Render Settings and Compositing with tabs of their own, and
+// Compositing's with theirs (BM_GroupPage) - and under them the demo's timeline (BM_Footer), whichever
 // tab is open. The tab that was open last is opened again (LastTab, for
 // the rest of the game's run; a new run starts on the first tab).
 //
@@ -14,23 +15,23 @@
 class BM_Client extends UWindowDialogClientWindow
 	config(UTMovieMaker);
 
-var UWindowPageControl Pages;
+var BM_PageControl Pages;
 var BM_Footer Footer;
 var BM_Keeper Keeper;
-var int LastTab;                // the tab open last (its class default: kept while the game runs): 0 Movie Maker, 1 Render Settings, 2 Matte, 3 Effects, 4 About
+var int LastTab;                // the tab open last (its class default: kept while the game runs): 0 Movie Maker, 1 Render Settings, 2 Compositing, 3 Extras, 4 About
 
 function Created()
 {
 	Super.Created();
 	class'BM_Effects'.static.Tidy();
 	class'BM_DepthSettings'.static.SetCommand();
-	Pages = UWindowPageControl(CreateWindow(class'UWindowPageControl', 0, 0, WinWidth, WinHeight - 44));
+	Pages = BM_PageControl(CreateWindow(class'BM_PageControl', 0, 0, WinWidth, WinHeight - 44));
 	Footer = BM_Footer(CreateWindow(class'BM_Footer', 0, WinHeight - 44, WinWidth, 44));
 	Footer.HideWindow();   // shown while a demo plays (BeforePaint)
 	Pages.AddPage("Movie Maker", class'BM_RecordPage');
 	Pages.AddPage("Render Settings", class'BM_RenderGroup');
-	Pages.AddPage("Matte", class'BM_MattesGroup');
-	Pages.AddPage("Effects", class'BM_EffectsGroup');
+	Pages.AddPage("Compositing", class'BM_CompositingGroup');
+	Pages.AddPage("Extras", class'BM_ExtrasPage');
 	Pages.AddPage("About", class'BM_AboutPage');
 	ShowTab(default.LastTab);
 
@@ -88,6 +89,7 @@ function BeforePaint(Canvas C, float X, float Y)
 			Footer.HideWindow();
 		Resized();
 	}
+	Pages.Mark(2, class'BM_CompositingGroup'.static.AnyOn());
 	T = TabNow();
 	default.LastTab = T;
 }

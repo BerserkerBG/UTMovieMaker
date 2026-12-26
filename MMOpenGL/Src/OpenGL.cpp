@@ -47,7 +47,7 @@
 	MaxAnisotropy	maximum level of anisotropy used
 	LODBias			texture lod bias
 	GammaOffset		offset for the gamma correction
-	AlwaysMipmap	generate mipmaps for textures without mips
+	GenerateMipmaps	generate mipmaps for textures without mips
 
 
 TODO:
@@ -206,7 +206,7 @@ void UOpenGLRenderDevice::StaticConstructor() {
 	SC_AddBoolConfigParam(1,  TEXT("GammaCorrectScreenshots"), CPP_PROPERTY_LOCAL(GammaCorrectScreenshots), 1);  // MMOpenGL: default 1
 	MMStaticConstructor();
 	SC_AddBoolConfigParam(0,  TEXT("OneXBlending"), CPP_PROPERTY_LOCAL(OneXBlending), UTGLR_DEFAULT_OneXBlending);
-	SC_AddBoolConfigParam(0,  TEXT("AlwaysMipmap"), CPP_PROPERTY_LOCAL(AlwaysMipmap), 1);
+	SC_AddBoolConfigParam(0,  TEXT("GenerateMipmaps"), CPP_PROPERTY_LOCAL(GenerateMipmaps), 0);   // MMOpenGL: MM_Mips.cpp
 	SC_AddBoolConfigParam(0,  TEXT("UsePrecache"), CPP_PROPERTY_LOCAL(UsePrecache), 1);
 	SC_AddBoolConfigParam(0,  TEXT("UseHDTextures"), CPP_PROPERTY_LOCAL(UseHDTextures), UTGLR_DEFAULT_UseHDTextures);
 	SC_AddIntConfigParam(TEXT("MaxAnisotropy"), CPP_PROPERTY_LOCAL(MaxAnisotropy), 16);
@@ -716,7 +716,7 @@ UBOOL UOpenGLRenderDevice::SetRes(INT NewX, INT NewY, INT NewColorBytes, UBOOL F
 		UTGLR_DEBUG_SHOW_PARAM_REG(OneXBlending);
 		UTGLR_DEBUG_SHOW_PARAM_REG(MaxAnisotropy);
 		UTGLR_DEBUG_SHOW_PARAM_REG(RefreshRate);
-		UTGLR_DEBUG_SHOW_PARAM_REG(AlwaysMipmap);
+		UTGLR_DEBUG_SHOW_PARAM_REG(GenerateMipmaps);
 		UTGLR_DEBUG_SHOW_PARAM_REG(UsePrecache);
 		UTGLR_DEBUG_SHOW_PARAM_REG(UseHDTextures);
 		UTGLR_DEBUG_SHOW_PARAM_REG(ForceNoSmooth);
@@ -834,7 +834,6 @@ void UOpenGLRenderDevice::CheckGLErrorFlag(const TCHAR *pTag)
 void UOpenGLRenderDevice::ConfigValidate_RequiredExtensions(void)
 {
 	if (!FOpenGLBase::SupportsLODBias)               LODBias = 0;
-	if (!FOpenGLBase::SupportsFramebuffer)           AlwaysMipmap = 0;
 }
 
 template<INT M> inline bool IsPowerOfTwo( INT N)
@@ -1404,6 +1403,9 @@ void UOpenGLRenderDevice::Unlock(UBOOL Blit)
 	UTGLR_DEBUG_CALL_COUNT(Unlock);
 	guard(UOpenGLRenderDevice::Unlock);	
 	MMProfMark(MMPROF_UNLOCK);
+	MMTakeDraw(Viewport, 0);
+	MMAsideEnd();             // MMOpenGL: (in case whoever began it did not end it)
+	MMAsidePause(Viewport, 0);
 
 	FlushDrawBuffers();
 	if ( GMMWireNow )
@@ -1419,6 +1421,9 @@ void UOpenGLRenderDevice::Unlock(UBOOL Blit)
 		MMCaptureDepthCommit();
 	MMBgFlushBatches(1);
 	MMFillHudCopy(1);
+
+	MMWindowsEnd();           // MMOpenGL: where the game's windows are (MM_Aside.cpp)
+	MMShadersRun(1);          // MMOpenGL: custom shaders on the whole picture (MM_Shaders.cpp)
 
 	if ( Blit )
 		MMPresentPrepare();   // MMOpenGL: DXGI presentation's stage (MM_Present.cpp)
@@ -1568,6 +1573,10 @@ void UOpenGLRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& S
 	// Adjust CacheID
 	if ( Surface.Texture )
 		FGL::FixCacheID(*Surface.Texture, UseMaskedStorage);
+	FTextureInfo* const OwnTexture = Surface.Texture;
+	if ( GMMLook )
+		MMLookFacet(Frame, Facet);   // MMOpenGL: what is in the picture (MM_Look.cpp)
+	Surface.Texture = MMSwapFor(OwnTexture, UseMaskedStorage, this);   // MMOpenGL: a custom shader's picture in its place (MM_Swaps.cpp)
 
 	// Deal with DetailTexture
 	// TODO: Deal with this in UnRender
@@ -1581,6 +1590,7 @@ void UOpenGLRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& S
 		[&]{ MMWireCollect(Frame, Surface, Facet); },
 		[&](INT L, const FPlane& C){ if ( L == MM_BG_FILL ) MMFillQueueFacet(Facet); else MMBgQueueFacet(L, Facet, C); });
 
+	Surface.Texture = OwnTexture;
 	// TODO: Deal with this in UnRender
 	if ( !DetailTextures )
 		Surface.DetailTexture = SavedDetailTexture;
@@ -1622,14 +1632,16 @@ void UOpenGLRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& I
 	// Make surface
 	FSurfaceInfo_DrawGouraud Surface;
 	Surface.PolyFlags     = PolyFlags;
-	Surface.Texture       = &Info;
+	Surface.Texture       = MMSwapFor(&Info, UseMaskedStorage, this);
+	if ( GMMLook )
+		MMLookPoly(Frame, InPts, NumPts);   // MMOpenGL: what is in the picture (MM_Look.cpp)
 	if ( DetailTextures && m_DGT )
 		Surface.DetailTexture = FGL::Draw::LockDetailTexture(Info);
 	else
 		Surface.DetailTexture = nullptr;
 
 	// Render path (MMOpenGL: see MM_Draw.h)
-	MMDrawMesh(m_pDrawGouraudPolygon != nullptr, Info, PolyFlags, Surface.PolyFlags,
+	MMDrawMesh(m_pDrawGouraudPolygon != nullptr, PolyFlags, Surface.PolyFlags,
 		[&]{ (this->*m_pDrawGouraudPolygon)(Frame,Surface,Pts,NumPts); },
 		[&]{
 			FTransTexture Tmp[32];
@@ -1650,6 +1662,9 @@ void UOpenGLRenderDevice::DrawTile(FSceneNode* Frame, FTextureInfo& Info, FLOAT 
 		return;   // MMOpenGL: the sky zone, replaced by the sky image (MM_Sky.cpp)
 	if ( MMHudHidden() )
 		return;   // the depth view: no HUD over it (see MMHudHidden)
+	if ( GMMAsideWorld && !GMMWorldDone && MMAsideSprite(Frame, Info.Texture, X, Y, XL, YL, U, V, UL, VL, Z, Color, Fog, PolyFlags) )
+		return;   // MMOpenGL: drawn at EndFlash, for the window alone (MM_Aside.cpp)
+	FMMNoMips NoMips;
 
 	// stijn: fix for invisible actor icons in ortho viewports
 	if (GIsEditor &&
@@ -1685,14 +1700,17 @@ void UOpenGLRenderDevice::DrawTile(FSceneNode* Frame, FTextureInfo& Info, FLOAT 
 	Surface.PolyFlags       = PolyFlags;
 	*(DWORD*)&Surface.Color = FPlaneTo_RGBAClamped(&Color);
 //	*(DWORD*)&Surface.Fog   = FPlaneTo_RGBAClamped(&Fog);
-	Surface.Texture         = &Info;
+	Surface.Texture         = GMMFading ? MMFadeFor(&Info, PolyFlags, UseMaskedStorage, this) : MMSwapFor(&Info, UseMaskedStorage, this);   // (an animated sprite: MM_Fades.cpp)
 
 	if ( bUnlit )
 		*(DWORD*)&Surface.Color |= RGBA_MAKE(255, 255, 255, 0);
 
-	// Render path (MMOpenGL: see MM_Draw.h)
-	MMDrawSprite(m_pDrawTile != nullptr, PolyFlags, Surface.PolyFlags,
-		[&]{ (this->*m_pDrawTile)(Frame,Surface,X,Y,XL,YL,U,V,UL,VL,Z); });
+	// Render path (MMOpenGL: see MM_Draw.h; aside: MM_Aside.cpp)
+	if ( GMMAside )
+		(this->*m_pDrawTile)(Frame,Surface,X,Y,XL,YL,U,V,UL,VL,Z);
+	else
+		MMDrawSprite(m_pDrawTile != nullptr, PolyFlags, Surface.PolyFlags,
+			[&]{ (this->*m_pDrawTile)(Frame,Surface,X,Y,XL,YL,U,V,UL,VL,Z); });
 
 	unguardf((TEXT("%s"),RenderPathName));
 }
@@ -1813,13 +1831,15 @@ void UOpenGLRenderDevice::DrawGouraudTriangles( const FSceneNode* Frame, const F
 		// Make Surface
 		FSurfaceInfo_DrawGouraudTris Surface;
 		Surface.PolyFlags     = PolyFlags;
-		Surface.Texture       = (FTextureInfo*)&Info;
+		Surface.Texture       = MMSwapFor((FTextureInfo*)&Info, UseMaskedStorage, this);
 		Surface.DetailTexture = FGL::Draw::LockDetailTexture(Info);
 		Surface.ClipPlaneID   = 0;
+		if ( GMMLook )
+			MMLookTris(Frame, InPts, NumPts);   // MMOpenGL: what is in the picture (MM_Look.cpp)
 
 		// MMOpenGL: see MM_Draw.h
 		GMMFillTriFrame = Frame; GMMFillTriPts = Pts; GMMFillTriNum = NumPts;
-		MMDrawMesh(true, Info, PolyFlags, Surface.PolyFlags,
+		MMDrawMesh(true, PolyFlags, Surface.PolyFlags,
 			[&]{ (this->*m_pDrawGouraudTriangles)(Frame,Surface,Pts,NumPts,DataFlags); },
 			[&]{ MMWireMeshLines(Frame, Pts, NumPts, 1, &Info); });
 		GMMFillTriPts = nullptr;
@@ -1841,6 +1861,7 @@ void UOpenGLRenderDevice::DrawTileList(const FSceneNode* Frame, const FTextureIn
 		return;   // MMOpenGL: the sky zone, replaced by the sky image (MM_Sky.cpp)
 	if ( MMHudHidden() )
 		return;   // the depth view: no HUD over it (see MMHudHidden)
+	FMMNoMips NoMips;
 
 	// Adjust PolyFlags
 	UBOOL UseMaskedStorage;
@@ -1871,7 +1892,7 @@ void UOpenGLRenderDevice::DrawTileList(const FSceneNode* Frame, const FTextureIn
 	Surface.PolyFlags       = PolyFlags;
 	*(DWORD*)&Surface.Color = FPlaneTo_RGBAClamped(&Color);
 //	*(DWORD*)&Surface.Fog   = FPlaneTo_RGBAClamped(&Fog);
-	Surface.Texture         = (FTextureInfo*)&Info;
+	Surface.Texture         = MMSwapFor((FTextureInfo*)&Info, UseMaskedStorage, this);
 
 	// Render path (MMOpenGL: see MM_Draw.h)
 	MMDrawSprite(m_pDrawTileList != nullptr, PolyFlags, Surface.PolyFlags,

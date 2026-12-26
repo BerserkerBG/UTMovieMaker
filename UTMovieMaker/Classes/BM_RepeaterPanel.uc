@@ -17,8 +17,7 @@ function Created()
 
 	CbEnable = AddCheck("Enable",
 		"Shows echoes of the demo's recorder. Demos only.");
-	AddNote();
-	AddKeyRow(0, "Keybind that switches the Echo Repeater on and off while a demo plays.");
+	AddKeyRow(0, "Echo Repeater on and off.");
 	NextY += 2;
 
 	AddHead("Whose echoes");
@@ -80,7 +79,7 @@ function Created()
 		"Each echo holds the gun of the player.");
 	NextY += 2;
 	BDefaults = AddButton("Reset to Defaults",
-		"Reset to default settings on the current tab. Enable and the keybind stay.");
+		"Reset to default settings on the current tab. The keybind stays.");
 	Built();
 }
 
@@ -111,8 +110,6 @@ function Save()
 
 function SyncMore()
 {
-	local BM_Core C;
-
 	SyncCheck(CbEnable, class'BM_RepeaterSettings'.default.bEnabled);
 	SyncCheck(CbGhost, class'BM_RepeaterSettings'.default.bGhost);
 	SyncCheck(CbUnlit, class'BM_RepeaterSettings'.default.bUnlit);
@@ -126,24 +123,16 @@ function SyncMore()
 	else
 		NameLabel.SetTextColor(Grey);
 	LockBox(NameBox, class'BM_RepeaterSettings'.default.Target != 1);
+	LockButton(BCapture, class'BM_RepeaterSettings'.default.Target != 1);
 	LockCheck(CbIsolate, !class'BM_RepeaterSettings'.default.bWorldBlack);
-	if (Note != None)
-	{
-		C = class'BM_Keeper'.static.CoreOf(Root);
-		if (C != None && C.Repeater != None && !C.Repeater.bDeleteMe)
-			Note.SetText(C.Repeater.Status());
-		else
-			Note.SetText("");
-		Note.SetTextColor(Ink);
-	}
 	// only with a demo: without one, all of it locked
-	bAllOff = NoDemo();
-	if (bAllOff && Note != None)
-		Note.SetText("Effects work only with demos. No demo is currently playing.");
+	LockNoDemo("Echo Repeater");
 }
 
 function Act(UWindowDialogControl C, byte E)
 {
+	local BM_Core Core;
+
 	if (E == DE_Click && C == BDefaults)
 	{
 		class'BM_RepeaterSettings'.static.Reset();
@@ -152,7 +141,7 @@ function Act(UWindowDialogControl C, byte E)
 		Save();
 		return;
 	}
-	if (E == DE_Click && C == BCapture)
+	if (E == DE_Click && C == BCapture && class'BM_RepeaterSettings'.default.Target == 1)
 	{
 		CaptureName();
 		return;
@@ -174,7 +163,12 @@ function Act(UWindowDialogControl C, byte E)
 	{
 		class'BM_RepeaterSettings'.default.bEnabled = CbEnable.bChecked;
 		if (CbEnable.bChecked)
-			class'BM_Effects'.static.OnlyThis(4);
+		{
+			class'BM_Effects'.static.OnlyThis(3);
+			Core = class'BM_Keeper'.static.CoreOf(Root);
+			if (Core != None && Core.Repeater != None && Core.Repeater.Trouble() != "")
+				Tell(Core.Repeater.Trouble());
+		}
 	}
 	else if (C == CbGhost)
 		class'BM_RepeaterSettings'.default.bGhost = CbGhost.bChecked;
@@ -197,14 +191,14 @@ function CaptureName()
 	Core = class'BM_Keeper'.static.CoreOf(Root);
 	if (Core == None || Core.Spec == None)
 	{
-		Note.SetText("Capture works while a demo plays.");
+		Tell("Capture works while a demo plays.");
 		return;
 	}
 	A = Watched(Core.Spec);
 	P = Pawn(A);
 	if (P == None || P.PlayerReplicationInfo == None)
 	{
-		Note.SetText("No player to capture: watch one, or put him in the middle of the screen.");
+		Tell("No player to capture. Watch one, or put him in the middle of the screen.");
 		return;
 	}
 	class'BM_RepeaterSettings'.default.TargetName = P.PlayerReplicationInfo.PlayerName;

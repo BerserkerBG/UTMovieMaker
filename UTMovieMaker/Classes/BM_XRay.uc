@@ -50,8 +50,7 @@ var BM_XRayMut Mut;             // in the HUD's chain (see BM_XRayMut)
 var HUD MutHUD;                 // whose chain
 var int Frame;                  // counts the frames, see Paint
 var int PaintedFrame;           // the frame it was last drawn in
-var int Drawn;                  // how many things were drawn the last time
-var string Status;              // for the X-ray tab (see BM_Core.XRayStatus)
+var string Trouble;             // why nothing of it is seen, for the X-Ray tab
 
 // A row's mesh or class, looked up once for the name it has.
 var string LookedUp[16];
@@ -119,9 +118,9 @@ event Tick(float Delta)
 	HookUp();
 	// Not drawn for a few frames: nothing calls it (see BM_XRayHook and BM_XRayMut).
 	if (PaintedFrame < Frame - 2)
-		Status = "X-ray on, not drawn: UT's HUD is hidden. Show it, or use BersCam's Clean HUD or free cam.";
+		Trouble = "X-Ray is not drawn while UT's HUD is hidden. Show the HUD.";
 	else
-		Status = "X-ray is on:" @ Drawn @ "drawn.";
+		Trouble = "";
 }
 
 //-----------------------------------------------------------------------------
@@ -257,7 +256,6 @@ function Paint(Canvas C)
 		foreach AllActors(class'Pawn', P)
 			Add(P);
 	}
-	Drawn = NumItems;
 	if (NumItems == 0)
 		return;
 	// MMOpenGL wipes the depth of the level's surfaces only, and keeps the

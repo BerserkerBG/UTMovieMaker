@@ -2,22 +2,26 @@
 // BM_GroupPage - a tab that holds tabs of its own: a row of inner tabs under
 // the window's, each page as it would be on its own. The subclasses add their
 // pages in AddPages and keep the inner tab open last (LastSub, the
-// subclass's own default: while the game runs).
+// subclass's own default: while the game runs). A tab that has something on is
+// ticked (Marks).
 //=============================================================================
 class BM_GroupPage extends UWindowPageWindow;
 
-var UWindowPageControl Pages;
+var BM_PageControl Pages;
 
 function Created()
 {
 	Super.Created();
-	Pages = UWindowPageControl(CreateWindow(class'UWindowPageControl', 0, 0, WinWidth, WinHeight));
+	Pages = BM_PageControl(CreateWindow(class'BM_PageControl', 0, 0, WinWidth, WinHeight));
 	AddPages();
 	ShowSub(GetLastSub());
 }
 
 // The inner tabs, in order (subclasses).
 function AddPages();
+
+// Which of them have something on (subclasses: Pages.Mark).
+function Marks();
 
 // The inner tab open last, and remembering it while the game runs (subclasses, each its own).
 function int GetLastSub()
@@ -61,6 +65,7 @@ function BeforePaint(Canvas C, float X, float Y)
 	Super.BeforePaint(C, X, Y);
 	if (Pages == None)
 		return;
+	Marks();
 	T = SubNow();
 	if (T != GetLastSub())
 		SetLastSub(T);

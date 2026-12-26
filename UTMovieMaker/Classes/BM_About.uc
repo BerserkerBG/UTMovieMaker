@@ -20,6 +20,8 @@ const TABGAP = 3;      // between two tab buttons
 const MINPAD = 8;      // below this, the full labels no longer fit
 const MAXPAD = 20;     // never wider than this, however much room there is
 const PAGE   = "https://github.com/BerserkerBG/UTMovieMaker";
+const CAMPAGE  = "https://github.com/BerserkerBG/BersCam";
+const GUNSPAGE = "https://github.com/BerserkerBG/BersWeapons";
 
 var color ColText, ColRule, ColLead;
 var float PY;          // paint cursor, reset at the top of every Paint
@@ -31,8 +33,11 @@ var bool   bShortCaps, bCapsSet;
 var int    SubTab;     // which sub-tab is showing
 var float  TabY;       // where the tab buttons sit - measured while painting
 var int LastSub;                // the sub-tab open last (its class default: kept while the game runs)
-var color LinkInk, LinkDown;    // the GitHub Page link as UWindowHTMLTextArea draws one, and while pressed
-var float LinkX, LinkY, LinkW, LinkH;   // where it was last drawn
+var color LinkInk, LinkDown;    // a link as UWindowHTMLTextArea draws one, and while pressed
+// The links on the page as it was drawn last: where they are, and where they lead.
+var int NumLinks;
+var float LinkX[4], LinkY[4], LinkW[4], LinkH[4];
+var string LinkTo[4];
 
 function Created()
 {
@@ -138,27 +143,34 @@ function BeforePaint(Canvas C, float X, float Y)
 		TX += TW + Pad + TABGAP;
 	}
 	C.Font = Root.Fonts[F_Normal];
-	if (OverLink())
+	if (OverLink() >= 0)
 		Cursor = Root.HandCursor;
 	else
 		Cursor = Root.NormalCursor;
 }
 
-// Whether the mouse is over the GitHub Page link.
-function bool OverLink()
+// The link the mouse is over, or -1.
+function int OverLink()
 {
 	local float MX, MY;
+	local int i;
 
 	GetMouseXY(MX, MY);
-	return LinkW > 0 && MX >= LinkX && MX < LinkX + LinkW && MY >= LinkY && MY < LinkY + LinkH;
+	for (i = 0; i < NumLinks; i++)
+		if (MX >= LinkX[i] && MX < LinkX[i] + LinkW[i] && MY >= LinkY[i] && MY < LinkY[i] + LinkH[i])
+			return i;
+	return -1;
 }
 
-// The link opens the page in the web browser.
+// A link opens its page in the web browser.
 function Click(float X, float Y)
 {
+	local int i;
+
 	Super.Click(X, Y);
-	if (OverLink())
-		GetPlayerOwner().ConsoleCommand("start" @ PAGE);
+	i = OverLink();
+	if (i >= 0)
+		GetPlayerOwner().ConsoleCommand("start" @ LinkTo[i]);
 }
 
 // A button notifies with DE_Click, not DE_Change.
@@ -350,25 +362,34 @@ function Head(Canvas C, string S)
 	PY += 20;
 }
 
-// "GitHub Page" and the page's address as a link, drawn and underlined as
-// the game's HTML text draws one.
-function PageLink(Canvas C)
+// Lead and an address as a link, drawn and underlined as the game's HTML text
+// draws one.
+function PageLink(Canvas C, string Lead, string To)
 {
 	local float W, H;
+	local int i;
 
 	C.Font = Root.Fonts[F_Normal];
 	C.DrawColor = ColText;
-	ClipText(C, MARGIN, PY, "GitHub Page ");
-	TextSize(C, "GitHub Page ", W, H);
-	LinkX = MARGIN + W;
-	TextSize(C, PAGE, LinkW, LinkH);
-	LinkY = PY;
-	if (OverLink() && bMouseDown)
-		C.DrawColor = LinkDown;
-	else
-		C.DrawColor = LinkInk;
-	ClipText(C, LinkX, PY, PAGE);
-	DrawStretchedTexture(C, LinkX, PY + LinkH - 1, LinkW, 1, Texture'UWindow.WhiteTexture');
+	if (Lead != "")
+	{
+		ClipText(C, MARGIN, PY, Lead $ " ");
+		TextSize(C, Lead $ " ", W, H);
+	}
+	if (NumLinks < ArrayCount(LinkX))
+	{
+		i = NumLinks++;
+		LinkX[i] = MARGIN + W;
+		LinkY[i] = PY;
+		LinkTo[i] = To;
+		TextSize(C, To, LinkW[i], LinkH[i]);
+		if (OverLink() == i && bMouseDown)
+			C.DrawColor = LinkDown;
+		else
+			C.DrawColor = LinkInk;
+		ClipText(C, LinkX[i], PY, To);
+		DrawStretchedTexture(C, LinkX[i], PY + LinkH[i] - 1, LinkW[i], 1, Texture'UWindow.WhiteTexture');
+	}
 	C.DrawColor = ColText;
 	PY += 16;
 }
@@ -404,13 +425,15 @@ function Paint(Canvas C, float X, float Y)
 	C.Font = Root.Fonts[F_Normal];
 	C.DrawColor = ColText;
 	PY = 8;
+	NumLinks = 0;
 
 	Head(C, class'BM_Window'.default.WindowTitle);
-	PageLink(C);
+	PageLink(C, "GitHub Page", PAGE);
 	Gap();
 	Say(C, "UTMovieMaker is made for filming high-quality footage from demos with the purpose of movie making. It renders every single frame without drops, so the game may run slower than real time while"
 		@ "filming. In return, no frame is ever dropped and the footage is perfectly smooth. The full toolset works only with demo play (using Demo Manager/udemo). Live games can be recorded as well."
-		@ "UTMovieMaker comes with its own renderer (MMOpenGL) and audio driver (MMOpenAL). This mod requires you to have both of them running in order for it to work.");
+		@ "UTMovieMaker comes with its own renderer (MMOpenGL) and audio driver (MMOpenAL). This mod requires you to have both of them running in order for it to work."
+		@ "It works together with BersCam for camera paths and BersWeapons for the weapons in first person.");
 	Gap();
 
 	// the tabs go here; remember where, for BeforePaint
@@ -453,41 +476,72 @@ function PaintGuide(Canvas C)
 	Say(C, "UTMovieMaker's settings are saved in System\\UTMovieMaker.ini, and the renderer's and audio driver's settings in System\\UnrealTournament.ini.");
 	Gap();
 	Section(C, "The timeline");
-	Say(C, "While a demo plays, the bottom of the window shows its timeline. Click or drag to seek, use -15s and +15s to jump back or forward 15 seconds, and use Pause. If your camera path tool shares its path, the path appears"
-		@ "as an orange line, with Play Camera and Seek Point 1 beside the other buttons.");
+	Say(C, "While a demo plays, the bottom of the window shows its timeline. Click or drag to seek, pause, or jump back and forward 10 seconds. With BersCam installed there are also Play Camera and Seek Point 1, and its camera path"
+		@ "appears on the timeline as an orange line.");
+	Gap();
+	Section(C, "Works with");
+	BoldCombo(C, "BersCam", "Camera paths for demos. A recording can stop where the path ends, and BersCam's markers, HUD and messages stay on your screen but out of your footage.");
+	PageLink(C, "", CAMPAGE);
+	Gap();
+	BoldCombo(C, "BersWeapons", "Your own weapon models, positions and weapon sway in first person, in games and in demos. A recording shows the weapons just as you see them.");
+	PageLink(C, "", GUNSPAGE);
 }
 
 // One line per tab of the window.
 function PaintEffects(Canvas C)
 {
 	Section(C, "The tabs");
-	BoldCombo(C, "Movie Maker", "The recorder: frame rate, output format, resolution, motion blur, demo smoothing, render passes and the on-screen recording text.");
+	BoldCombo(C, "Movie Maker", "The recorder: frame rate, output format, resolution, motion blur, demo smoothing, record passes and the on-screen recording text.");
 	Gap();
 	Section(C, "Render Settings");
 	Say(C, "Change how the game looks and sounds, on screen and in every recording.");
-	BoldCombo(C, "Video Settings", "Antialiasing, gamma, lighting, colour grading, bloom and custom skies.");
+	BoldCombo(C, "Video Settings", "Antialiasing, gamma, lighting and colour grading. The colours change the game's picture and leave UT's menus and windows alone.");
 	Gap();
 	BoldCombo(C, "Audio Settings", "Headphone or speaker mixing, volumes, music and reverb.");
 	Gap();
-	Section(C, "Matte");
-	Say(C, "Tools for compositing in your video editor.");
+	Section(C, "Compositing: udemo Matte");
+	Say(C, "Tools for compositing in your video editor. A check mark on a tab shows that something in it is switched on.");
 	BoldCombo(C, "Alpha Matte", "A black and white mask of the players, or the players on a transparent background (Alpha cutout).");
 	Gap();
 	BoldCombo(C, "Depth Map", "How far away everything is, for fog, depth of field or cutting out by distance. Can also be viewed on screen.");
 	Gap();
 	BoldCombo(C, "Clean Plate", "Shows the world as a clean plate (empty map without actors).");
 	Gap();
-	Section(C, "Effects");
+	Section(C, "Compositing: udemo Effects");
 	Say(C, "These change the picture itself.");
 	BoldCombo(C, "X-Ray", "Shows players and anything else you choose through walls, as they are, in a colour, or as a ghost outline.");
 	Gap();
-	BoldCombo(C, "Wireframe", "Draws the world as the edges of its polygons.");
-	Gap();
 	BoldCombo(C, "Echo Repeater", "Trails the demo's recorder with echoes, each showing where he was a little earlier.");
 	Gap();
-	Section(C, "Enable vs Render passes");
-	Say(C, "Each matte and effect has an Enable box: enabled, it shows on screen and in the recording. To save one as a separate file instead, tick it under Render passes on the Movie Maker tab. Every pass is"
-		@ "drawn at the same moment, so they line up frame for frame, but each one adds recording time. Mattes and effects work in demos only.");
+	Section(C, "Compositing: Custom Shaders");
+	Say(C, "Shaders that change the picture, or what is in it. Every row is one of them, and the top row lies on top of the others. Settings opens a window with everything a shader lets you change. These come with UTMovieMaker.");
+	BoldCombo(C, "Bloom", "Glow around bright parts of the picture, in up to three layers.");
+	Gap();
+	BoldCombo(C, "Cinematic", "The colours of a film, with dark corners, grain and black bars.");
+	Gap();
+	BoldCombo(C, "Mesh Replacer", "Shows a mesh or a player as another mesh, with textures of yours if you like.");
+	Gap();
+	BoldCombo(C, "Screen Shake", "The camera shakes when something blows up, as hard as you like for each weapon.");
+	Gap();
+	BoldCombo(C, "Shockwaves", "Explosions and combos send a wave through the air that bends what is behind it.");
+	Gap();
+	BoldCombo(C, "Skybox Replacer", "Shows a 360 degree picture of yours as the sky, or changes the look of the level's own.");
+	Gap();
+	BoldCombo(C, "Texture Replacer", "Shows a texture as a picture of yours or as another texture.");
+	Gap();
+	BoldCombo(C, "Wireframe", "Draws the world as lines and plain surfaces, with colours for floors, walls, ceilings, players and items.");
+	Gap();
+	Say(C, "Put your own into System/MMOpenGL/CustomShaders. The ReadMe in that folder tells how to write one. Shaders work in demos and in a game of your own, never online.");
+	Gap();
+	Section(C, "Extras");
+	Say(C, "How demos play. World float keeps a demo from ending, a pause stays when the menu closes, seek messages stay off the screen, the match clock is right after a seek,"
+		@ "NPLoader stays quiet, IG+ players keep their animations in pauses and recordings, and the mouse stays in the game while paused. Which buttons are under the timeline and whether BersCam is recorded are here too.");
+	Gap();
+	Section(C, "Enable vs Record passes");
+	Say(C, "Each matte and effect has an Enable box: enabled, it shows on screen and in the recording. To save one as a separate file instead, tick it under Record passes on the Movie Maker tab. Every pass is"
+		@ "drawn at the same moment, so they line up frame for frame, but each one adds recording time. Custom shaders have a pass as well, or one each. Record passes, mattes and effects work in demos only.");
+	Gap();
+	Say(C, "The Toggle keybind on a tab switches its matte or effect on and off, and every row under Custom Shaders has a key of its own.");
 }
 
 // The Movie Maker tab, section by section.
@@ -520,16 +574,20 @@ function PaintRecording(Canvas C)
 	BoldCombo(C, "Gamma", "Used when Frame blending is set to Gamma. Higher = brighter things dominate the blur more.");
 	Gap();
 	Section(C, "Demo Smoothing");
-	Say(C, "Demos store movement in small steps, so the first person view can look jerky. Smoothing fixes this for the player who recorded the demo.");
+	Say(C, "Demos store movement in small steps, so it can look jerky, most of all in slow motion. Smoothing fixes this, on screen and in recordings alike.");
+	BoldCombo(C, "Smooth the recorder", "Only for the player who recorded the demo. The next six belong to it.");
 	BoldCombo(C, "Frames behind", "How far behind the newest data the view is shown (1 to 4). More = smoother, less = closer to the original.");
 	BoldCombo(C, "Movement", "Smooths movement between demo steps, and keeps the player on lifts.");
 	BoldCombo(C, "Smooth steps", "Removes the jerkiness when walking on stairs. Needs Movement.");
 	BoldCombo(C, "Steady eye height", "Keeps the camera height still when he fires, dodges or lands. Needs Movement.");
 	BoldCombo(C, "Rotation", "Smooths aim and body turning.");
 	BoldCombo(C, "Remove view roll", "Keeps the view level when he fires or gets hit.");
+	BoldCombo(C, "Smooth everyone else", "Everyone but the recorder moves and turns evenly. In a demo recorded by a server that is every player. Strength sets how much uneven movement is smoothed out.");
+	BoldCombo(C, "Smooth animations", "The animations of players and weapons go from pose to pose in curves instead of straight lines. You see it best in slow motion.");
+	BoldCombo(C, "Smooth effects", "Explosions, smoke, shock balls and other animated sprites fade from one picture to the next instead of jumping.");
 	Gap();
 	Section(C, "NPLoader in demos");
-	Say(C, "Demos recorded on servers with NPLoader can minimise the game to offer installing packages. UTMovieMaker silences this while a demo plays, so your recording isn't interrupted. Seeking back is safe.");
+	Say(C, "Demos recorded on servers with NPLoader can minimise the game to offer installing packages. With Silence NPLoader in demos ticked (Extras tab, on by default), UTMovieMaker silences this while a demo plays," @ "so your recording isn't interrupted. Seeking back is safe.");
 	Gap();
 	Section(C, "Disk space");
 	Say(C, "Recording stops when 1 GB is left on the disk (by default).");
@@ -561,7 +619,7 @@ function PaintCredits(Canvas C)
 	Combo(C, "FFmpeg", "video files (LGPL 2.1 or later).");
 	Combo(C, "OpenAL Soft", "sound, as shipped with UT 469.");
 	Combo(C, "Ogg / Vorbis", "Xiph.org.");
-	Combo(C, "fpng, QOI, stb_image, tinyexr", "image saving and sky images.");
+	Combo(C, "fpng, QOI, stb_image, tinyexr", "image saving, the sky and the pictures of custom shaders.");
 	Combo(C, "GLM, nv-codec-headers, AMF headers, libva", "maths, NVIDIA, AMD and VA-API video encoding.");
 }
 

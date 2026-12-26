@@ -1,8 +1,8 @@
 //=============================================================================
 // BM_TabButton - a small button that can be held down by its owner: one of a
-// row of buttons that pick which of several things the rows under them show
-// (the Render Settings tab's bloom layers). The chosen one is drawn pressed, and its
-// label bold, as BersCam's About tab draws its sub-tabs.
+// row of buttons that pick which of several things is shown (About), or one that
+// shows that what it starts is going on (the footer's Play Camera). It is drawn
+// pressed then, and its label bold.
 //=============================================================================
 class BM_TabButton extends UWindowSmallButton;
 

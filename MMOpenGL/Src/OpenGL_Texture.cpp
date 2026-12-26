@@ -641,29 +641,6 @@ static GLsizei SuggestLayerCount( const FTextureUploadState& State)
 	return Clamp<GLsizei>(Layers, 1, FGL::FTexturePool::FPooledTexture::MAX_LAYERS);;
 }
 
-static bool CanAutogenerateMips( FTextureInfo& Info)
-{
-	// This is not a static texture
-	if ( Info.bParametric || Info.bRealtime )
-		return false;
-
-	// Do not mipmap fog and lightmaps
-	BYTE CacheType = Info.CacheID & 0xFF;
-	if ( CacheType == CID_RenderFogMap || CacheType == CID_StaticMap || CacheType == CID_DynamicMap )
-		return false;
-
-	// Do not mipmap font pages
-	for ( UObject* Outer=Info.Texture; Outer; Outer=Outer->GetOuter())
-		if ( Outer->IsA(UFont::StaticClass()) )
-			return false;
-
-	// Disabled - need manual mipmapping!
-	return false;
-
-	// Only mipmap UTextures
-	return Info.Texture != nullptr;
-}
-
 static INT GetUnusedLayer( FGL::FTexturePool::FPooledTexture& PooledTexture)
 {
 	for ( INT i=0; i<ARRAY_COUNT(PooledTexture.LayerBits); i++)
@@ -897,6 +874,10 @@ bool FASTCALL UOpenGLRenderDevice::UploadTexture( const FGL::Draw::TextureList& 
 		State.VSize = Mip.VSize;
 	}
 
+	// Calculate top mip so no unnecessary storage is done
+	INT TopMip = GetTopMip(*State.Info, BaseMip);
+	State.bMakeMips = GenerateMipmaps && BaseMip == TopMip && MMMipsFor(*State.Info);   // MMOpenGL: MM_Mips.cpp
+
 	// Format selection (plus conversion)
 	f_TextureConvert HardwareConversion = State.SelectHardwareConversion();
 	f_TextureConvert SoftwareConversion = !HardwareConversion ? State.SelectSoftwareConversion() : nullptr;
@@ -907,15 +888,13 @@ bool FASTCALL UOpenGLRenderDevice::UploadTexture( const FGL::Draw::TextureList& 
 		return false;
 	}
 
-	// Calculate top mip so no unnecessary storage is done
-	INT TopMip = GetTopMip(*State.Info, BaseMip);
-	if ( (BaseMip == TopMip) && AlwaysMipmap && CanAutogenerateMips(*State.Info) )
-		AutoMaxLevel = CalcMaxLevel( *State.Info, BaseMip, FTextureBlockWidth(State.Format) );
+	if ( State.bMakeMips && (State.Format == TEXF_RGBA8_ || State.Format == TEXF_BGRA8) )
+		AutoMaxLevel = CalcMaxLevel( *State.Info, BaseMip, 1 );
 
 	// Validate or setup texture remap
 	FTextureRemap& Remap = *TexDrawList.TexRemaps[TexIndex];
 	if ( !ValidatePooledTexture(State, Remap) )
-		AssignPooledTexture(State, Remap, Fmt, BaseMip != TopMip);
+		AssignPooledTexture(State, Remap, Fmt, BaseMip != TopMip || AutoMaxLevel);
 
 	GL->TextureUnits.SetActive(TMU_Position);
 	GL->TextureUnits.Bind(*State.Texture);
@@ -961,11 +940,11 @@ bool FASTCALL UOpenGLRenderDevice::UploadTexture( const FGL::Draw::TextureList& 
 			GLsizei TextureBytes = Fmt.GetTextureBytes(Width, Height);
 			FOpenGLBase::SetTextureData(*State.Texture, Fmt, State.Level, Width, Height, State.Layer, State.Data, TextureBytes);
 			State.Level++;
+			if ( AutoMaxLevel )
+				MMMipsMake(State, Fmt, AutoMaxLevel, (State.PolyFlags & PF_Masked) || FGL::FCacheID(State.Info->CacheID).IsMaskedUTexture());
 		}
 		else
 		{
-			// TODO: Run mipmap generation
-
 			// If a sub-mip failed to be converted and uploaded, stop here.
 			if ( State.Level > 0 )
 				break;
@@ -980,14 +959,6 @@ bool FASTCALL UOpenGLRenderDevice::UploadTexture( const FGL::Draw::TextureList& 
 	{
 		debugf(NAME_DevGraphics, TEXT("UploadTexture: no data uploaded (Format=%ls) (NumMips=%d) (CacheID=%016llX)"), *FTextureFormatString(State.Format), State.Info->NumMips, State.Info->CacheID);
 		return false;
-	}
-
-	// Update GL texture information
-	if ( AutoMaxLevel )
-	{
-		bool Generated = FOpenGLBase::GenerateTextureMipmaps(*State.Texture);
-		GL_DEV_CHECK(Generated);
-		(void)Generated;
 	}
 
 	if ( SupportsLazyTextures )
@@ -1076,7 +1047,7 @@ void FGL::FTexturePool::PreallocateArrayTextures()
 		const FMipmap& Mip = Mips->operator()(LOD);
 		Reference.USize = static_cast<GLushort>(Mip.USize);
 		Reference.VSize = static_cast<GLushort>(Mip.VSize);
-		Reference.MaxLevel = static_cast<GLushort>(Mips->Num()-1 > LOD); // Ugly
+		Reference.MaxLevel = static_cast<GLushort>(Mips->Num()-1 > LOD || (RenDev->GenerateMipmaps && MMMipsFor(Tex, Tex->bHasComp && Mips == &Tex->CompMips ? Tex->CompFormat : Tex->Format))); // Ugly
 		Reference.Swizzle = Swizzle;
 		Reference.Format = Fmt.InternalFormat;
 

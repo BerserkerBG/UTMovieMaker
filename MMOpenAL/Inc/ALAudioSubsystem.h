@@ -276,6 +276,21 @@ struct ALAudioSoundHandle
 		, Duration(0)
 	{}
 };
+
+// Decoder commands from the main thread, applied in posting order by the decoder owner (SyncMusicDecoder).
+enum EMusicCommand
+{
+	MUSICCMD_Order,     // xmp_set_position(Value)
+	MUSICCMD_Seek,      // seek to Value seconds
+	MUSICCMD_Restart,   // xmp_restart_module
+	MUSICCMD_StereoMix, // XMP_PLAYER_MIX = Value
+};
+struct ALAudioMusicCommand
+{
+	INT Type, Value;
+};
+#define MUSIC_COMMANDS 16 // ring size, power of two; holds MUSIC_COMMANDS-1 commands
+
 struct ALAudioMusicHandle
 {
 	xmp_context xmpcontext;
@@ -291,8 +306,17 @@ struct ALAudioMusicHandle
 	vorbis_info*    vorbisInfo;
 	vorbis_comment* vorbisComment;
 	memory_ogg_file MemOggFile;
-	FRunnable* BufferingRunnable;
-	FRunnableThread* BufferingThread;
+	struct MMMusicThread* BufferingThread;   // MMOpenAL: not one of the game's (ALAudioSubsystem.cpp)
+
+	// Single-producer/single-consumer command ring. The main thread fills Commands[CommandHead], then
+	// publishes CommandHead; it never writes the slot just behind CommandTail. The decoder owner (the
+	// buffering thread while it runs, StartMusic before it starts) applies up to CommandHead, then
+	// publishes CommandTail. See PostMusicCommand / SyncMusicDecoder.
+	ALAudioMusicCommand Commands[MUSIC_COMMANDS];
+	volatile INT CommandHead;
+	volatile INT CommandTail;
+	volatile INT PlayTimeMs; // decoder position, published by the decoder owner
+	INT PostedStereoMix;     // main thread only: last stereo mix sent to the decoder
 
 	ALAudioMusicHandle()
 		: xmpcontext(NULL)
@@ -308,8 +332,12 @@ struct ALAudioMusicHandle
 		, format(AL_FORMAT_STEREO16)
 		, MusicType(TEXT(""))
 		, MusicTitle(TEXT(""))
-		, BufferingRunnable(nullptr)
+		, OggStream(nullptr)
 		, BufferingThread(nullptr)
+		, CommandHead(0)
+		, CommandTail(0)
+		, PlayTimeMs(0)
+		, PostedStereoMix(0)
 	{}
 };
 
@@ -523,6 +551,8 @@ class DLL_EXPORT_CLASS UALAudioSubsystem : public UAudioSubsystemType
 #endif
 
 	LONG LastDeviceChangeCounter;
+	DOUBLE LastReopenTime;
+	UBOOL ReopenFailed;
 	FRunnable* DeviceMonitoringRunnable;
 	FRunnableThread* DeviceMonitoringThread;
 	FRunnable* UpdateBufferRunnable;

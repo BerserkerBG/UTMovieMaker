@@ -1,9 +1,10 @@
 /*=============================================================================
-	MM_Bloom.cpp: bloom, in linear light.
+	MM_Bloom.cpp: bloom, in linear light, for a custom shader with a line
+	//@bloom (MM_Shaders.cpp), Bloom.glsl for one. Its settings come with each
+	call (FMMBloom); nothing of it is among the renderer's own.
 
-	Up to three layers (Bloom..., Bloom2..., Bloom3...; each on with
-	Bloom1On/Bloom2On/Bloom3On), each with its own settings, made apart and put on
-	the picture one after another:
+	Up to three layers, each with its own settings, made apart and put on the
+	picture one after another:
 	  1. Its source: the whole picture, or only what the world, the meshes
 	     or the sprites drew (Source; see "Sources" below).
 	  2. Bright pass, in linear light: what is brighter (luminance) than
@@ -18,13 +19,13 @@
 	     as a glow's radius does in compositing programs. Anamorphic
 	     stretches horizontally (negative: vertically).
 	  5. The glow in that colour, times Intensity and the tint.
-	At EndFlash, before the HUD and menus, the layers go onto the scene in
-	one pass, each with its Blend: 0 screen, 1 add, 2 add in linear light.
-	For screen and add the glow is first encoded as the display shows it
-	(gamma 2.2), so its faint tail stays visible. Overflow keeps its hue
-	(BloomRolloff 1) or clips (0). Brightness and gamma are applied around
+	At EndFlash, before the HUD and menus and when it is that shader's turn, the
+	layers go onto the scene in one pass, each with its Blend: 0 screen, 1 add,
+	2 add in linear light. For screen and add the glow is first encoded as the
+	display shows it (gamma 2.2), so its faint tail stays visible. Overflow keeps
+	its hue (Rolloff 1) or clips (0). Brightness and gamma are applied around
 	the blend so it matches the screen; the final blit applies them again.
-	MOVIEVIEW 1 shows the glow alone.
+	View 1 shows the glow alone, View 2 leaves the left half without it.
 
 	Sources: while a layer wants one, every draw of the world tags its
 	pixels in the stencil (MMBloomTag: 1 world, 2 meshes, 3 sprites; the
@@ -39,18 +40,18 @@
 	average of each S x S block): every layer works at the size it would
 	without supersampling, so the glow looks and costs the same either way.
 
-	GL3 path only. Nothing runs with BloomOn 0, Intensity 0, or a pass that
-	excludes it (MOVIEBLOOM). The grade comes after, so it affects the glow.
-	All GL state touched is saved and restored (FKeep), so the renderer's
-	state cache stays valid.
+	GL3 path only. The grade comes after, so it affects the glow. All GL state
+	touched is saved and restored (FMMKeep), so the renderer's state cache
+	stays valid.
 =============================================================================*/
 
 #include "OpenGLDrv.h"
 #include "UTGLROpenGL.h"
+#include "MM_Keep.h"
 
 namespace MMBloom
 {
-	enum { MAX_LEVELS = 9, LAYERS = 3, KINDS = 4 };
+	enum { MAX_LEVELS = 9, LAYERS = FMMBloom::LAYERS, KINDS = 4 };
 	static GLuint ProgDown = 0, ProgUp = 0, ProgAcc = 0, ProgMix = 0, ProgRes = 0, ProgCopy = 0, ProgSpr = 0, Vao = 0;
 	static GLint  ResSrc = -1, ResN = -1, CopySrc = -1, SprSrc = -1, SprSum = -1, SprTwo = -1;
 	static GLint  AccSrc = -1, AccK = -1;
@@ -71,6 +72,7 @@ namespace MMBloom
 	// the stencil tags: on this frame, and the tag draws now write (0 none)
 	static UBOOL  TagOn = 0;
 	static INT    TagRef = 0;
+	static INT    TagSky = 0;   // a bit more in all of them: the sky, while that is wanted (MMTagSky)
 
 	static const ANSICHAR* VS =
 		"#version 330 core\n"
@@ -243,7 +245,7 @@ namespace MMBloom
 	// when the final blit puts them on) are put on first and taken off
 	// again after, and the final blit puts them back exactly.
 	// The layers go on one after another, each with its blend (B: layers
-	// 1-3, -1 off). A: roll-off (y), view (z: 1 the glows alone, 2 split);
+	// 1-3, -1 off). A: roll-off (y), view (z: 1 the glows alone, 2 none on the left);
 	// S: the picture's size (xy).
 	static const ANSICHAR* FSMix =
 		"#version 330 core\n"
@@ -299,7 +301,7 @@ namespace MMBloom
 		"void main()\n"
 		"{\n"
 		"    vec4 Px = texelFetch(Src, ivec2(gl_FragCoord.xy), 0);\n"
-		"    if (A.z > 1.5 && gl_FragCoord.x < S.x * 0.5) { Out = Px; return; }   // split: the left half as the game drew it\n"
+		"    if (A.z > 1.5 && gl_FragCoord.x < S.x * 0.5) { Out = Px; return; }   // the left half as it was\n"
 		"    vec2 T = gl_FragCoord.xy / S.xy;\n"
 		"    vec3 D = (A.z > 0.5 && A.z < 1.5) ? vec3(0.0) : Fwd(Px.rgb);   // the glows alone: on black\n"
 		"    if (B.x >= 0.0) D = Put(D, texture(Glow0, T).rgb, B.x);\n"
@@ -403,119 +405,8 @@ namespace MMBloom
 	}
 }
 
-// MOVIEBLOOM (a take's pass): -1 as the settings say, 0 off, 1 on. MOVIEVIEW: 0 the
-// final picture, 1 the glow alone on black, 2 split (left half before bloom and grade).
-INT GMMBloomPass = -1, GMMView = 0;
-extern INT GMMXRayFrames;
-extern UBOOL GMMXRayTagged;
-
-// A layer's settings (0-2).
-struct FMMBloomLayer
-{
-	UBOOL On;
-	FLOAT Intensity, Threshold, Softness, Radius, Anamorphic, R, G, B;
-	INT   Blend, Source;
-};
-static FMMBloomLayer MMLayerOf(UOpenGLRenderDevice* D, INT L)
-{
-	FMMBloomLayer Y;
-	if ( L == 0 )
-		Y = { D->Bloom1On != 0, D->BloomIntensity, D->BloomThreshold, D->BloomSoftness, D->BloomRadius, D->BloomAnamorphic, D->BloomTintR, D->BloomTintG, D->BloomTintB, D->BloomBlend, D->BloomSource };
-	else if ( L == 1 )
-		Y = { D->Bloom2On != 0, D->Bloom2Intensity, D->Bloom2Threshold, D->Bloom2Softness, D->Bloom2Radius, D->Bloom2Anamorphic, D->Bloom2TintR, D->Bloom2TintG, D->Bloom2TintB, D->Bloom2Blend, D->Bloom2Source };
-	else
-		Y = { D->Bloom3On != 0, D->Bloom3Intensity, D->Bloom3Threshold, D->Bloom3Softness, D->Bloom3Radius, D->Bloom3Anamorphic, D->Bloom3TintR, D->Bloom3TintG, D->Bloom3TintB, D->Bloom3Blend, D->Bloom3Source };
-	Y.Intensity = Clamp(Y.Intensity, 0.0f, 10.0f);
-	Y.Blend = Clamp(Y.Blend, 0, 2);
-	Y.Source = Clamp(Y.Source, 0, 3);
-	Y.On = Y.On && Y.Intensity > 0.0f;
-	return Y;
-}
-// Whether the frame gets bloom (a take's pass can leave it out, never put
-// it in when it is off).
-UBOOL UOpenGLRenderDevice::MMBloomWanted()
-{
-	if ( BloomOn == 0 || GMMBloomPass == 0 || GetContextType() != CONTEXTTYPE_GL3 || MMPicturePure() )
-		return 0;
-	for ( INT L = 0; L < 3; L++ )
-		if ( MMLayerOf(this, L).On )
-			return 1;
-	return 0;
-}
-
-// For the final blit: only the view now (the split's left half without the
-// grade); the glow itself is already on the world (MMBloomComposite).
-void UOpenGLRenderDevice::MMBloomParams(FPlane& A)
-{
-	A = FPlane(1.0f, Clamp(BloomRolloff, 0.0f, 1.0f), (FLOAT)Clamp(GMMView, 0, 2), 0.0f);
-}
-
 namespace MMBloom
 {
-	struct FKeep
-	{
-		GLint Prog = 0, PrevVao = 0, DrawFb = 0, ReadFb = 0, Vp[4] = {}, Active = 0, Tex[4] = {}, Smp[4] = {};
-		GLint Blend = 0, Depth = 0, Scissor = 0, Cull = 0, Stencil = 0, StencilMask = 0xFF, Mask[4] = {1, 1, 1, 1}, DepthMask = 1, BS = 0, BD = 0;
-		FKeep()
-		{
-			FOpenGLBase::glGetIntegerv(GL_CURRENT_PROGRAM, &Prog);
-			FOpenGLBase::glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &PrevVao);
-			FOpenGLBase::glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING_EXT, &DrawFb);
-			FOpenGLBase::glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_EXT, &ReadFb);
-			FOpenGLBase::glGetIntegerv(GL_VIEWPORT, Vp);
-			FOpenGLBase::glGetIntegerv(GL_ACTIVE_TEXTURE, &Active);
-			for ( INT u = 0; u < 4; u++ )
-			{
-				FOpenGLBase::glActiveTexture(GL_TEXTURE0 + u);
-				FOpenGLBase::glGetIntegerv(GL_TEXTURE_BINDING_2D, &Tex[u]);
-				FOpenGLBase::glGetIntegerv(GL_SAMPLER_BINDING, &Smp[u]);
-			}
-			FOpenGLBase::glGetIntegerv(GL_BLEND, &Blend);
-			FOpenGLBase::glGetIntegerv(GL_BLEND_SRC_RGB, &BS);
-			FOpenGLBase::glGetIntegerv(GL_BLEND_DST_RGB, &BD);
-			FOpenGLBase::glGetIntegerv(GL_DEPTH_TEST, &Depth);
-			FOpenGLBase::glGetIntegerv(GL_SCISSOR_TEST, &Scissor);
-			FOpenGLBase::glGetIntegerv(GL_CULL_FACE, &Cull);
-			FOpenGLBase::glGetIntegerv(GL_COLOR_WRITEMASK, Mask);
-			FOpenGLBase::glGetIntegerv(GL_DEPTH_WRITEMASK, &DepthMask);
-			FOpenGLBase::glGetIntegerv(GL_STENCIL_TEST, &Stencil);
-			FOpenGLBase::glGetIntegerv(GL_STENCIL_WRITEMASK, &StencilMask);
-			FOpenGLBase::glDisable(GL_STENCIL_TEST);
-			FOpenGLBase::glDisable(GL_BLEND);
-			FOpenGLBase::glDisable(GL_DEPTH_TEST);
-			FOpenGLBase::glDisable(GL_SCISSOR_TEST);
-			FOpenGLBase::glDisable(GL_CULL_FACE);
-			FOpenGLBase::glColorMask(1, 1, 1, 1);
-			FOpenGLBase::glBindVertexArray(Vao);
-			for ( INT u = 0; u < 4; u++ )
-				FOpenGLBase::glBindSampler(u, 0);
-		}
-		~FKeep()
-		{
-			for ( INT u = 0; u < 4; u++ )
-			{
-				FOpenGLBase::glActiveTexture(GL_TEXTURE0 + u);
-				FOpenGLBase::glBindTexture(GL_TEXTURE_2D, (GLuint)Tex[u]);
-				FOpenGLBase::glBindSampler(u, (GLuint)Smp[u]);
-			}
-			FOpenGLBase::glActiveTexture((GLenum)Active);
-			FOpenGLBase::glUseProgram((GLuint)Prog);
-			FOpenGLBase::glBindVertexArray((GLuint)PrevVao);
-			FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER_EXT, (GLuint)DrawFb);
-			FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, (GLuint)ReadFb);
-			FOpenGLBase::glViewport(Vp[0], Vp[1], Vp[2], Vp[3]);
-			FOpenGLBase::glBlendFunc((GLenum)BS, (GLenum)BD);
-			if ( Blend ) FOpenGLBase::glEnable(GL_BLEND); else FOpenGLBase::glDisable(GL_BLEND);
-			if ( Depth ) FOpenGLBase::glEnable(GL_DEPTH_TEST);
-			if ( Scissor ) FOpenGLBase::glEnable(GL_SCISSOR_TEST);
-			if ( Cull ) FOpenGLBase::glEnable(GL_CULL_FACE);
-			FOpenGLBase::glColorMask(Mask[0], Mask[1], Mask[2], Mask[3]);
-			FOpenGLBase::glDepthMask((GLboolean)DepthMask);
-			FOpenGLBase::glStencilMask((GLuint)StencilMask);
-			if ( Stencil ) FOpenGLBase::glEnable(GL_STENCIL_TEST); else FOpenGLBase::glDisable(GL_STENCIL_TEST);
-		}
-	};
-
 	static GLint Loc(GLuint P, const char* N) { return FOpenGLBase::glGetUniformLocation(P, N); }
 
 	static UBOOL Setup()
@@ -564,7 +455,7 @@ void UOpenGLRenderDevice::MMBloomSpriteLayer(GLuint LayerTex, GLuint SumTex, INT
 	GLint DepthFunc = GL_LEQUAL;
 	FOpenGLBase::glGetIntegerv(GL_DEPTH_FUNC, &DepthFunc);
 	{
-		FKeep Keep;
+		FMMKeep Keep(Vao);
 		FOpenGLBase::glBindFramebuffer(GL_DRAW_FRAMEBUFFER_EXT, Target);
 		FOpenGLBase::glViewport(0, 0, W, H);
 		FOpenGLBase::glUseProgram(ProgSpr);
@@ -590,13 +481,13 @@ void UOpenGLRenderDevice::MMBloomSpriteLayer(GLuint LayerTex, GLuint SumTex, INT
 
 // Layer Ly's glow of the source texture (W x H): a texture half its size
 // (AccTex[Ly]), or 0.
-GLuint UOpenGLRenderDevice::MMBloomRun(GLuint SceneTex, INT W, INT H, INT Ly)
+GLuint UOpenGLRenderDevice::MMBloomRun(GLuint SceneTex, INT W, INT H, const FMMBloom& B, INT Ly)
 {
 	using namespace MMBloom;
-	const FMMBloomLayer Y = MMLayerOf(this, Ly);
-	if ( !Y.On || !SceneTex || W < 16 || H < 16 || !Setup() )
+	const FMMBloom::FLayer& Y = B.Layer[Ly];
+	if ( !SceneTex || W < 16 || H < 16 || !Setup() )
 		return 0;
-	FKeep Keep;
+	FMMKeep Keep(Vao);
 
 	// The sizes: half the picture, then halved down to a few pixels.
 	const INT HW = Max(W / 2, 1), HH = Max(H / 2, 1);
@@ -691,8 +582,8 @@ GLuint UOpenGLRenderDevice::MMBloomRun(GLuint SceneTex, INT W, INT H, INT Ly)
 	FOpenGLBase::glActiveTexture(GL_TEXTURE0);
 	FOpenGLBase::glBindTexture(GL_TEXTURE_2D, Prev);
 	FOpenGLBase::glUniform1i(AccSrc, 0);
-	const FLOAT K = Y.Intensity * Norm / 255.0f;
-	FOpenGLBase::glUniform4f(AccK, K * Clamp(Y.R, 0.0f, 255.0f), K * Clamp(Y.G, 0.0f, 255.0f), K * Clamp(Y.B, 0.0f, 255.0f), 0.0f);
+	const FLOAT K = Y.Intensity * Norm;
+	FOpenGLBase::glUniform4f(AccK, K * Y.Tint[0], K * Y.Tint[1], K * Y.Tint[2], 0.0f);
 	FOpenGLBase::glDrawArrays(GL_TRIANGLES, 0, 3);
 
 	// Test (MMGL_BLOOMLOG=1): the glow's average.
@@ -716,7 +607,7 @@ GLuint UOpenGLRenderDevice::MMBloomRun(GLuint SceneTex, INT W, INT H, INT Ly)
 
 // The layers' glows (0 for a layer that is off) put onto the world in the
 // scene target, before the HUD, each with its blend.
-void UOpenGLRenderDevice::MMBloomComposite(const GLuint* Glow, const INT* Blend)
+void UOpenGLRenderDevice::MMBloomComposite(const GLuint* Glow, const FMMBloom& B)
 {
 	using namespace MMBloom;
 	const INT i = Offscreen.CurrentBuffer;
@@ -724,7 +615,7 @@ void UOpenGLRenderDevice::MMBloomComposite(const GLuint* Glow, const INT* Blend)
 		return;
 	const INT Scale = Max<INT>((INT)Offscreen.RenderTargetScale, 1);
 	const INT W = Offscreen.Width * Scale, H = Offscreen.Height * Scale;
-	FKeep Keep;
+	FMMKeep Keep(Vao);
 	// the picture as it is, copied (it cannot be read while it is drawn into)
 	if ( !CopyTex || CopyW != W || CopyH != H )
 	{
@@ -758,11 +649,11 @@ void UOpenGLRenderDevice::MMBloomComposite(const GLuint* Glow, const INT* Blend)
 		FOpenGLBase::glActiveTexture(GL_TEXTURE1 + L);
 		FOpenGLBase::glBindTexture(GL_TEXTURE_2D, Glow[L] ? Glow[L] : CopyTex);
 		FOpenGLBase::glUniform1i(MixGlow[L], 1 + L);
-		Bl[L] = Glow[L] ? (FLOAT)Blend[L] : -1.0f;
+		Bl[L] = Glow[L] ? (FLOAT)B.Layer[L].Blend : -1.0f;
 	}
 	const FPlane& CC = GlobalRenderData.ColorCorrection;
 	FOpenGLBase::glUniform4f(MixCC, CC.X, CC.Y, CC.Z, FOpenGLBase::GetShaderBrightness());
-	FOpenGLBase::glUniform4f(MixA, 0.0f, Clamp(BloomRolloff, 0.0f, 1.0f), (FLOAT)Clamp(GMMView, 0, 2), 0.0f);
+	FOpenGLBase::glUniform4f(MixA, 0.0f, B.Rolloff, (FLOAT)B.View, 0.0f);
 	FOpenGLBase::glUniform4f(MixB, Bl[0], Bl[1], Bl[2], 0.0f);
 	FOpenGLBase::glUniform4f(MixS, (FLOAT)W, (FLOAT)H, ColorCorrectionMode == CC_UseFramebuffer ? 1.0f : 0.0f, 0.0f);
 	FOpenGLBase::glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -776,7 +667,7 @@ GLuint UOpenGLRenderDevice::MMBloomShrink(GLuint SceneTex, INT W, INT H, INT N, 
 	if ( !SceneTex || W < 16 || H < 16 || !Setup() )
 		return 0;
 	K = Clamp(K, 0, KINDS - 1);
-	FKeep Keep;
+	FMMKeep Keep(Vao);
 	if ( KindW != W || KindH != H )
 	{
 		for ( INT k = 0; k < KINDS; k++ )
@@ -812,7 +703,7 @@ GLuint UOpenGLRenderDevice::MMBloomMasked(INT Kind, INT W, INT H)
 	const INT SW = W * Scale, SH = H * Scale;
 	const GLuint Scene = Offscreen.RenderTarget_MSAA[i].IsValid() ? Offscreen.RenderTarget_MSAA[i].FBO : Offscreen.RenderTarget[i].FBO;
 	{
-		FKeep Keep;
+		FMMKeep Keep(Vao);
 		FOpenGLBase::glBindFramebuffer(GL_READ_FRAMEBUFFER_EXT, Scene);
 		GLint Type = GL_NONE;
 		FOpenGLBase::glGetFramebufferAttachmentParameteriv(GL_READ_FRAMEBUFFER_EXT, GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &Type);
@@ -844,7 +735,7 @@ GLuint UOpenGLRenderDevice::MMBloomMasked(INT Kind, INT W, INT H)
 		FOpenGLBase::glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 		FOpenGLBase::glClear(GL_COLOR_BUFFER_BIT);
 		FOpenGLBase::glEnable(GL_STENCIL_TEST);
-		FOpenGLBase::glStencilFunc(GL_EQUAL, Kind, 0xFF);
+		FOpenGLBase::glStencilFunc(GL_EQUAL, Kind, 0x03);
 		FOpenGLBase::glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
 		FOpenGLBase::glStencilMask(0);
 		FOpenGLBase::glUseProgram(ProgCopy);
@@ -863,18 +754,12 @@ void UOpenGLRenderDevice::MMBloomFrame()
 {
 	using namespace MMBloom;
 	TagOn = 0;
-	TagRef = 0;
+	TagRef = TagSky = 0;
 	GMMBloomFaint = 0;
 	GMMXRayTagged = 0;
 	if ( GIsEditor || GMMMatte )
 		return;
-	if ( MMBloomWanted() )
-		for ( INT L = 0; L < LAYERS; L++ )
-		{
-			const FMMBloomLayer Y = MMLayerOf(this, L);
-			if ( Y.On && Y.Source )
-				TagOn = 1;
-		}
+	TagOn = MMShadersBloomTags();
 	// X-ray asked for the world's pixels in the frames before (MM_XRay.cpp):
 	// tagged for it too
 	if ( GMMXRayFrames > 0 && GetContextType() == CONTEXTTYPE_GL3 )
@@ -948,46 +833,56 @@ void UOpenGLRenderDevice::MMBloomTag(INT Kind)
 	using namespace MMBloom;
 	if ( !TagOn || GMMWorldDone )
 		return;
-	INT Ref = Kind == 0 ? 1 : (Kind == 1 || Kind == 4) ? 2 : Kind == 2 ? 3 : 0;
+	INT Ref = Kind == 0 ? 1 : Kind == 1 ? 2 : Kind == 2 ? 3 : 0;
 	if ( Ref == 2 && GMMActorHookOk && MMBloomSpriteMesh(GMMDrawActor) )
 		Ref = 3;
 	if ( Ref == TagRef )
 		return;
 	FlushDrawBuffers();
-	if ( !Ref )
-		FOpenGLBase::glDisable(GL_STENCIL_TEST);
-	else
-	{
-		if ( !TagRef )
-		{
-			FOpenGLBase::glEnable(GL_STENCIL_TEST);
-			FOpenGLBase::glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-			FOpenGLBase::glStencilMask(0xFF);
-		}
-		FOpenGLBase::glStencilFunc(GL_ALWAYS, Ref, 0xFF);
-	}
 	TagRef = Ref;
+	MMTagSet();
+}
+
+// The stencil written, or not, as the tags of the draws that come now have it.
+void UOpenGLRenderDevice::MMTagSet()
+{
+	using namespace MMBloom;
+	if ( !TagRef && !TagSky )
+	{
+		FOpenGLBase::glDisable(GL_STENCIL_TEST);
+		return;
+	}
+	FOpenGLBase::glEnable(GL_STENCIL_TEST);
+	FOpenGLBase::glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+	FOpenGLBase::glStencilMask(0xFF);
+	FOpenGLBase::glStencilFunc(GL_ALWAYS, TagRef | TagSky, 0xFF);
+}
+
+// From now on what is drawn is the level's sky, and is tagged with SKYTAG (MM_Sky.cpp);
+// or no more of it is.
+void UOpenGLRenderDevice::MMTagSky(UBOOL bSky)
+{
+	FlushDrawBuffers();
+	MMBloom::TagSky = bSky ? (INT)SKYTAG : 0;
+	MMTagSet();
 }
 
 // EndFlash: the world is drawn, the tags are done.
 void UOpenGLRenderDevice::MMBloomTagEnd()
 {
 	using namespace MMBloom;
-	if ( !TagRef )
+	if ( !TagRef && !TagSky )
 		return;
 	FlushDrawBuffers();
 	FOpenGLBase::glDisable(GL_STENCIL_TEST);
-	TagRef = 0;
+	TagRef = TagSky = 0;
 }
 
-// The world is drawn (EndFlash), the HUD not yet: the layers' glows made
-// and put on it now, so the HUD and menus neither glow nor are covered.
-// With MSAA the scene is resolved first into the plain target, to be read.
-void UOpenGLRenderDevice::MMBloomScene()
+// The layers' glows made of the scene as it stands and put on it. With MSAA it
+// is resolved first into the plain target, to be read.
+void UOpenGLRenderDevice::MMBloomScene(const FMMBloom& B)
 {
 	using namespace MMBloom;
-	if ( !MMBloomWanted() )
-		return;
 	const INT i = Offscreen.CurrentBuffer;
 	if ( i < 0 || i >= FOffscreen::Buffers || !Offscreen.RenderTarget[i].IsValid() || !Offscreen.ColorAttachment[i].Texture.Texture )
 		return;
@@ -1012,14 +907,12 @@ void UOpenGLRenderDevice::MMBloomScene()
 	GLuint Src[KINDS] = {};
 	UBOOL Tried[KINDS] = {};
 	GLuint Glow[LAYERS] = {};
-	INT Blend[LAYERS] = {};
 	UBOOL Any = 0;
 	for ( INT L = 0; L < LAYERS; L++ )
 	{
-		const FMMBloomLayer Y = MMLayerOf(this, L);
-		if ( !Y.On )
+		if ( !B.Layer[L].On )
 			continue;
-		INT K = TagOn ? Y.Source : 0;
+		INT K = TagOn ? B.Layer[L].Source : 0;
 		if ( K && !Tried[K] )
 		{
 			Tried[K] = 1;
@@ -1034,12 +927,11 @@ void UOpenGLRenderDevice::MMBloomScene()
 		}
 		if ( !Src[K] )
 			continue;
-		Glow[L] = MMBloomRun(Src[K], W, H, L);
-		Blend[L] = Y.Blend;
+		Glow[L] = MMBloomRun(Src[K], W, H, B, L);
 		Any = Any || Glow[L];
 	}
 	if ( Any )
-		MMBloomComposite(Glow, Blend);
+		MMBloomComposite(Glow, B);
 }
 
 void UOpenGLRenderDevice::MMBloomExit()

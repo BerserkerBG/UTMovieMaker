@@ -33,6 +33,7 @@ var float  StepT;                  // the demo time of the picture being made: p
                                    // update (AfterLevel), the demo read to it at the end of that update
                                    // (Tick). BersCam, Demo Smoothing and BersWeapons run a take on it.
 var float  StepLost;               // what rounding has taken from StepT, given back with the next step
+var int    FloatSteps;             // steps so far in which the demo stood and only the world went on
 var float  DemoDil;                // world seconds in one demo second: the demo's own dilation (see StartRec)
 var float  WorldStep, RawLast;     // world seconds per frame, and the engine's last raw delta
 var bool   bSkipErrOnce;
@@ -55,6 +56,7 @@ var bool   bHear;                  // the demo's recorder is lent the window for
 var bool   bFloatAtStart;          // BersCam's world float was engaged when the take began
 var float  LastSpd;
 var float  TexRateSent;            // the texture rate last sent to the renderer (take clock)
+var float  FilmRateSent;           // and how much of a frame of the video the picture is
 var int    Jitter;                 // frames whose world step missed by >5% (raw delta varied)
 var int    Frames, Missed;
 var string LastSaid;               // the last message (Say), for batch mode's report (MM_Batch)
@@ -74,7 +76,7 @@ var bool   bClock;                 // the renderer said yes: the clock is locked
 var config bool bUseMovieCapture;  // let the renderer save the frames (on unless switched off here)
 // What the renderer saves them as, sent with each take (the Movie Maker tab
 // sets them; the renderer's own settings are used by anything else).
-var config byte   CaptureFormat;   // 0 PNG, 1 QOI, 2 JPG, 3 TGA, 4 BMP; video: 5 MagicYUV, 6 UTVideo, 7 FFV1, 8 ProRes, 9 DNxHR, 10-12 H.264/H.265/AV1 on NVIDIA, 13 MPEG-4, 14-15 H.264/H.265 through Windows, 16-18 H.264/H.265/AV1 on AMD/Intel (AMD's encoder on Windows, VA-API on Linux; 19-21 the same) (the renderer's own numbers)
+var config byte   CaptureFormat;   // 255: none picked yet, the best this computer has (SettleFormat); 0 PNG, 1 QOI, 2 JPG, 3 TGA, 4 BMP; video: 5 MagicYUV, 6 UTVideo, 7 FFV1, 8 ProRes, 9 DNxHR, 10-12 H.264/H.265/AV1 on NVIDIA, 13 MPEG-4, 14-15 H.264/H.265 through Windows, 16-18 H.264/H.265/AV1 on AMD/Intel (AMD's encoder on Windows, VA-API on Linux; 19-21 the same) (the renderer's own numbers)
 var config int    CaptureQuality;  // JPG quality, 1-100
 var config string CapturePath;     // where the take folders go
 var config string CapturePattern;  // each take's name, with codes the renderer fills in (L level, Y year, M month, D day, H hour, O min, S sec): empty is Capture1, Capture2...
@@ -113,6 +115,15 @@ var config byte   RecordSound;
 // counts up, overtime too), 3 from its start.
 var config byte   MusicTiming;
 var config bool   bHearTake;       // the take's sound on the speakers too, as it is made (MMOpenAL)
+var config bool   bHideSeekMessages;   // udemo's lines on where a seek landed stay off the screen (BM_Core.SeekFrame; Extras tab)
+var config bool   bKeepPauseOnMenu;    // a paused demo stays paused when the menus close (BM_Core.MenuPauseFrame; Extras tab)
+var config bool   bWorldFloat;         // a demo does not end: it stands at its end, the world runs (BM_Core.FloatFrame; Extras tab)
+var config bool   bFixGameClock;       // the match clock put right after a seek (BM_Core.ClockFrame; Extras tab)
+var config bool   bSilenceNPLoader;    // NPLoader's client code silenced in a demo (BM_NPLGuard; Extras tab)
+var config bool   bHoldPoses;          // IG+'s own animations kept right in pauses and takes (BM_AnimHold; Extras tab)
+var config bool   bSkipButtons;        // -10s and +10s beside Pause (BM_Footer)
+var config bool   bToolButtons;        // BersCam's Play Camera and Seek Point 1 there too, if it is installed
+var config bool   bToolAside;          // BersCam's path, points and HUD stay out of recordings (BM_Core.RenderFrame, MMOpenGL's MOVIEASIDE)
 var config bool   bUnpauseOnRecord; // a paused demo plays as the take begins; off: the take records it paused until it is unpaused
 var config bool   bAllHardware;    // every processor thread at normal priority while recording (the renderer's THREADS=ALL)
 var config bool   bCustomRes;      // takes at a resolution of their own (ResW x ResH), not the game window's
@@ -120,16 +131,21 @@ var config int    ResW, ResH;      // that resolution (0 until the Movie Maker t
 var config bool   bHudLock;        // HUD Lock: at a custom resolution larger than the window, the HUD laid out at the window's size and scaled up
 var config byte   HudFilter;       // ... scaled 0 smooth, 1 crisp, 2 nearest neighbour
 // END CONDITIONS. A take stops by itself when EndWhen says - then after
-// EndHold more seconds of film (for 0 and 1): 0 when the demo ends (with BersCam's world
-// float the demo stays at its end with the world running, so the hold is
-// filmed; without it the demo closes and the take stops at once), 1 when
+// EndHold more seconds of film (for 0 and 1): 0 when the demo ends, 1 when
 // BersCam's camera path ends (its run finishes, or starts over when it
 // loops), 2 after EndLength seconds of film, 3 only when stopped by hand.
-// A demo that closes always stops the take.
+// At the demo's end a World float holds the demo with the world running, so
+// a take goes on filming it. With none the demo would close there, and the
+// take with it: the take holds it itself (bEndHeld) and stops, whatever its
+// setting. Either way the sounds playing at the demo's end are let out
+// first (SoundAtFrame): the announcer's "You are the winner" starts as the
+// match ends, and a demo often stops a second later.
 var config byte   EndWhen;
 var config float  EndHold;         // seconds of film after the condition (0-3600)
 var config float  EndLength;       // seconds of film, for EndWhen 2
 var int    EndAtFrame;             // the frame count the take stops at; -1: not yet
+var int    SoundAtFrame;           // the frame count the last sound of the demo's end is out at; -1: not there yet
+var bool   bEndHeld;               // the demo is held at its end by the take, not by a World float
 var bool   bCamArmed;              // its path has been seen playing during the take
 var float  CamLastT;               // its PathT last frame (a loop goes back)
 var bool   bBlurTake;              // this take is blurred
@@ -241,14 +257,20 @@ function float DemoTime()
 
 // The UT menu / UWindow console. Read by name so MM_Core needs no
 // dependency on the UWindow package.
-// Is BersCam holding the world in float? Read by name, so MM_Core needs no
-// dependency on BersCam and works exactly the same without it.
+// Is the world held in float - by UTMovieMaker's own World float (BM_Core,
+// the Extras tab), or BersCam's? BersCam's is read by name, so MM_Core needs
+// no dependency on BersCam and works exactly the same without it.
 //
 // In float the demo is frozen at its end and the WORLD is what is running.
 // There is no demo time left to step, so stepping is skipped entirely and
 // the world step alone drives the take - which is all a float recording is.
 function bool WorldFloating()
 {
+	local BM_Core C;
+
+	foreach AllActors(class'BM_Core', C)
+		if (C.bFloating)
+			return true;
 	if (CamCore == None || CamCore.bDeleteMe)
 	{
 		CamCore = None;
@@ -263,6 +285,19 @@ function bool WorldFloating()
 	// (read as a bool, not compared with the word "True": the text of a bool
 	// is the game language's word for it)
 	return bool(CamCore.GetPropertyText("bFloating"));
+}
+
+// What keeps IG+'s own animations right through a take, or None: BM_Core makes
+// it, by the Extras tab.
+function BM_AnimHold AnimHold()
+{
+	local BM_AnimHold H;
+
+	if (default.bHoldPoses)
+		foreach AllActors(class'BM_AnimHold', H)
+			if (!H.bDeleteMe)
+				return H;
+	return None;
 }
 
 // The game's menus or a window opened in quick-key mode (the window key's,
@@ -313,21 +348,45 @@ function SetDemoSpeed(float V)
 }
 
 // ---- control ----
+// Two takes begun at the same moment are the same: what the game carries over from
+// before a take, and what it leaves to chance, begins anew with it, from the demo's
+// time. The renderer sees to the random numbers, the light on the actors and the clock
+// the pictures are drawn by (MOVIEDICE, MMOpenGL's MM_Time.cpp); here the pickups,
+// which have turned further with every seek, and the HUD's blinking numbers.
+function SameStart()
+{
+	local Inventory I;
+	local rotator R;
+
+	Spec.ConsoleCommand("MOVIEDICE START" @ int(StepT * 10000.0) @ "CLOCK=" $ StepT * DemoDil);
+	foreach AllActors(class'Inventory', I)
+		if (I.Physics == PHYS_Rotating && I.bFixedRotationDir && I.RotationRate.Yaw != 0)
+		{
+			R = I.Rotation;
+			R.Yaw = int(I.RotationRate.Yaw * StepT * DemoDil) & 65535;
+			I.SetRotation(R);
+		}
+	if (ChallengeHUD(Spec.myHUD) != None)
+		ChallengeHUD(Spec.myHUD).TutIconBlink = (StepT * DemoDil) % 0.5;
+}
+
 function StartRec()
 {
 	local DemoPlaybackSpec D;
+	local BM_AnimHold Hold;
 	local string S;
 
 	if (bRecording)
 		return;
 	Spec = FindSpec();
-	// Takes are made with our renderers only: their take clock, texture
+	// Takes are made with our renderer only: its take clock, texture
 	// clock and frame saving are what make them exact.
 	if (RendererNext(Spec) == "")
 	{
-		NotStarted("takes need the" @ RendererNames(Spec) @ "renderer - it is not the one in use");
+		NotStarted("takes need the MMOpenGL renderer - it is not the one in use");
 		return;
 	}
+	SettleFormat(Spec);
 	// A video format needs the renderer's video libraries, and the NVIDIA
 	// ones a card that has that encoder: asked before anything is changed.
 	if (IsVideo(default.CaptureFormat))
@@ -454,6 +513,9 @@ function StartRec()
 	StepT = DemoTime();
 	StepLost = 0.0;
 	NextDue = StepT;            // first frame is the current state
+	FloatSteps = 0;
+	if (bClock && InDemo())
+		SameStart();
 	TexK = 0.0;
 	// Animated textures go by real time. With the take clock the renderer
 	// moves them by the take's own time (its texture clock: see
@@ -484,6 +546,8 @@ function StartRec()
 
 	Frames = 0;
 	EndAtFrame = -1;
+	SoundAtFrame = -1;
+	bEndHeld = false;
 	bCamArmed = false;
 	Missed = 0;
 	Jitter = 0;
@@ -543,6 +607,10 @@ function StartRec()
 	{
 		Anchor.Core = self;
 		SetOwner(Anchor);
+		// and after those BM_AnimHold keeps waiting
+		Hold = AnimHold();
+		if (Hold != None && Hold.Turn != None)
+			Anchor.SetOwner(Hold.Turn);
 	}
 	else
 		Log("MMCORE: no anchor - the take's update keeps its place in the level's list");
@@ -550,7 +618,7 @@ function StartRec()
 	default.bRecordingNow = true;
 	if (bDetailedLog)
 	{
-		Log("UTMOVIEMAKER: start v102 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
+		Log("UTMOVIEMAKER: start v103 STEP" $ " clock=" $ bClock $ " capture=" $ bCapture $ " fps=" $ CaptureFrameRate $ " savedSpeed=" $ SavedSpeed $ " savedDil=" $ SavedDil $ " demoDil=" $ DemoDil $ " demoT=" $ StepT);
 		Log("MMCORE: dump total=" $ D.Driver.GetTotalTime() $ " start=" $ D.Driver.GetStartTime()
 			$ " playbackMode=" $ D.Driver.PlayBackMode $ " useShot=" $ bUseShot
 			$ " scaleTextures=" $ bScaleTextures $ " levelT=" $ Level.TimeSeconds
@@ -912,12 +980,15 @@ static function string FormatProblem(PlayerPawn P, int F)
 	return S;
 }
 
-// The format to fall back on when F cannot record here: H.264 on the card's
-// own encoder (NVIDIA, then AMD/Intel: AMD's on Windows, VA-API on Linux), then through
+// The format to begin with, or to fall back on when one cannot record here: H.265 on
+// an NVIDIA card's own encoder, or H.264 if it is too old for that; H.264 on
+// AMD's or Intel's (AMD's on Windows, VA-API on Linux), then through
 // Windows, then MPEG-4, which any computer makes; PNG when no video can be
 // made at all.
 static function int WorkingFormat(PlayerPawn P)
 {
+	if (FormatProblem(P, 11) == "")
+		return 11;
 	if (FormatProblem(P, 10) == "")
 		return 10;
 	if (FormatProblem(P, 16) == "")
@@ -927,6 +998,15 @@ static function int WorkingFormat(PlayerPawn P)
 	if (FormatProblem(P, 13) == "")
 		return 13;
 	return 0;
+}
+
+// The Output Format of somebody who has not picked one yet.
+static function SettleFormat(PlayerPawn P)
+{
+	if (default.CaptureFormat != 255 || P == None || RendererNext(P) == "")
+		return;
+	default.CaptureFormat = WorkingFormat(P);
+	StaticSaveConfig();
 }
 
 static function bool IsVideo(int F)
@@ -950,7 +1030,7 @@ static function float PaceOf(int S)
 	return 1.0;
 }
 
-// What the renderer is: "" if it is not one of ours, else its answer
+// What the renderer is: "" if it is not ours, else its answer
 // about the next take ("next Capture3 in C:\...\MovieMakerRecordings").
 static function string RendererNext(PlayerPawn P)
 {
@@ -962,12 +1042,11 @@ static function string RendererNext(PlayerPawn P)
 	return Said(S);
 }
 
-// A renderer of ours starts its answers with its name: "MMOpenGL: " or
-// "MMD3D11: ". Ours: whether S is such an answer; Said: S without the name
-// ("" if it is not one).
+// The renderer starts its answers with its name, "MMOpenGL: ". Ours: whether
+// S is such an answer; Said: S without the name ("" if it is not one).
 static function bool Ours(string S)
 {
-	return InStr(S, "MMOpenGL: ") == 0 || InStr(S, "MMD3D11: ") == 0;
+	return InStr(S, "MMOpenGL: ") == 0;
 }
 
 static function string Said(string S)
@@ -977,9 +1056,8 @@ static function string Said(string S)
 	return Mid(S, InStr(S, ": ") + 2);
 }
 
-// The renderer's class, for its settings ("MMOpenGL.MMOpenGLRenderDevice",
-// "MMD3D11.MMD3D11RenderDevice"); "" with another renderer. Asked once: it
-// stays until the game restarts.
+// The renderer's class, for its settings ("MMOpenGL.MMOpenGLRenderDevice");
+// "" with another renderer. Asked once: it stays until the game restarts.
 static function string Dev(PlayerPawn P)
 {
 	local string S;
@@ -990,30 +1068,6 @@ static function string Dev(PlayerPawn P)
 	if (InStr(S, ".") > 0)
 		default.DevClass = S;
 	return default.DevClass;
-}
-
-static function bool IsD3D11(PlayerPawn P)
-{
-	return Left(Dev(P), 8) ~= "MMD3D11.";
-}
-
-// The renderers Movie Maker works with, as messages name them: MMD3D11
-// only where it is installed (Windows).
-static function string RendererNames(PlayerPawn P)
-{
-	local int i;
-	local string S;
-
-	if (P != None)
-		for (i = 0; i < 100; i++)
-		{
-			S = P.GetNextInt("Engine.RenderDevice", i);
-			if (S == "")
-				break;
-			if (S ~= "MMD3D11.MMD3D11RenderDevice")
-				return "MMOpenGL or MMD3D11";
-		}
-	return "MMOpenGL";
 }
 
 //-----------------------------------------------------------------------------
@@ -1256,7 +1310,7 @@ function PassesBegin()
 	// then named to the renderer as the game draws it: see BM_MatteSettings).
 	class'BM_PassSettings'.default.bBgMatte = false;
 	class'BM_PassSettings'.default.bBgAlpha = false;
-	if (class'BM_PassSettings'.default.FxOn[1] != 0 && Spec != None)
+	if (class'BM_PassSettings'.default.PassOn[1] != 0 && Spec != None)
 	{
 		S = "MOVIEMATTEBG 1";
 		// (only in a format that keeps alpha: in any other the matte stays
@@ -1272,16 +1326,8 @@ function PassesBegin()
 				Say("Recording: Alpha cutout off - this format has no alpha channel, so the Matte is the white one (PNG, MagicYUV, UTVideo, FFV1 or ProRes keep alpha)");
 		}
 	}
-	// The Wire pass the same way: the wireframe drawn behind the scenes with
-	// the first pass's frame, as the Wireframe tab says.
-	class'BM_PassSettings'.default.bBgWire = false;
-	if (class'BM_PassSettings'.default.FxOn[4] != 0 && Spec != None)
-	{
-		// (its settings, without making the frame itself a wireframe)
-		Spec.ConsoleCommand("MOVIEWIRE 0" $ Mid(class'BM_WireSettings'.static.Command(true), Len("MOVIEWIRE 1")));
-		if (InStr(Spec.ConsoleCommand("MOVIEWIREBG 1"), "background wireframe on") >= 0)
-			class'BM_PassSettings'.default.bBgWire = true;
-	}
+	// (which of the custom shaders get a pass each, asked once: it stays so for the take)
+	class'BM_PassSettings'.static.AskShaders(Spec);
 	PassCount = class'BM_PassSettings'.static.Count();
 	bPassTake = class'BM_PassSettings'.static.RowOf(0) >= 0;
 	if (!bPassTake)
@@ -1297,7 +1343,7 @@ function PassesBegin()
 	class'BM_RepeaterSettings'.default.bEnabled = class'BM_PassSettings'.static.AnyWants(2);
 	class'BM_PassSettings'.default.bInTake = true;
 	class'BM_PassSettings'.static.ShowPass(0);
-	SendWire();
+	SendDepth();
 	Say("Recording:" @ PassCount @ "passes:" @ PassList());
 }
 
@@ -1311,15 +1357,9 @@ function PassesEnd()
 		if (Spec != None)
 			Spec.ConsoleCommand("MOVIEMATTEBG 0");
 	}
-	if (class'BM_PassSettings'.default.bBgWire)
-	{
-		class'BM_PassSettings'.default.bBgWire = false;
-		if (Spec != None)
-			Spec.ConsoleCommand("MOVIEWIREBG 0");
-	}
 	class'BM_PassSettings'.static.HideNone();
 	class'BM_PassSettings'.default.bInTake = false;
-	SendWire();
+	SendDepth();
 	if (!bPassTake)
 		return;
 	bPassTake = false;
@@ -1328,9 +1368,9 @@ function PassesEnd()
 	class'BM_RepeaterSettings'.default.bEnabled = SavedRepOn;
 }
 
-// The renderer told whether the next frame is wireframe (and how), when that
-// changes: BM_WireSettings, which BM_Core also keeps up every frame.
-function SendWire()
+// The renderer told whether the next frame is the depth view, when that changes:
+// BM_DepthSettings, which BM_Core also keeps up every frame.
+function SendDepth()
 {
 	local PlayerPawn P;
 
@@ -1339,7 +1379,6 @@ function SendWire()
 		foreach AllActors(class'PlayerPawn', P)
 			if (Viewport(P.Player) != None)
 				break;
-	class'BM_WireSettings'.static.Sync(P, class'BM_WireSettings'.static.Wanted(Spec != None));
 	class'BM_DepthSettings'.static.Sync(P, class'BM_DepthSettings'.static.ViewWanted(Spec != None));
 }
 
@@ -1354,15 +1393,11 @@ function string PassList()
 		if (S != "")
 			S = S $ ", ";
 		S = S $ class'BM_PassSettings'.static.RowName(class'BM_PassSettings'.static.RowOf(k));
-		if (k == 0 && (class'BM_PassSettings'.default.bBgMatte || class'BM_PassSettings'.default.bBgWire))
+		if (k == 0 && class'BM_PassSettings'.default.bBgMatte)
 		{
 			if (!class'BM_PassSettings'.static.SaveSlot(0))
 				S = S $ " (not saved)";
-			if (class'BM_PassSettings'.default.bBgMatte)
-				S = S $ " + Matte";
-			if (class'BM_PassSettings'.default.bBgWire)
-				S = S $ " + Wire";
-			S = S $ " drawn with it";
+			S = S $ " + Matte drawn with it";
 		}
 	}
 	return S;
@@ -1372,21 +1407,11 @@ function string PassList()
 // the pass's own picture is not wanted (Main drawn only for the matte).
 function string ShotExtra()
 {
-	local string S;
-	local int Slot;
-
-	if (!bPassTake || !(class'BM_PassSettings'.default.bBgMatte || class'BM_PassSettings'.default.bBgWire))
+	if (!bPassTake || !class'BM_PassSettings'.default.bBgMatte || class'BM_PassSettings'.static.RowOf(PassIdx) != 0)
 		return "";
-	Slot = class'BM_PassSettings'.static.RowOf(PassIdx);
-	if (Slot != 0)
-		return "";
-	if (class'BM_PassSettings'.default.bBgMatte)
-		S = " MATTE";
-	if (class'BM_PassSettings'.default.bBgWire)
-		S = S $ " WIRE";
 	if (!class'BM_PassSettings'.static.SaveSlot(0))
-		S = S $ " NOSAVE";
-	return S;
+		return " MATTE NOSAVE";
+	return " MATTE";
 }
 
 // With the fill: the picture's share of the shutter over the time since the
@@ -1533,9 +1558,10 @@ function KeepDemoHeld()
 function Tick(float Delta)
 {
 	local DemoPlaybackSpec D;
-	local float Interval, Before, After, DilIn, Raw, LevelAdv, Spd, EmaWas, PrevWant, NFrac;
+	local float Interval, Before, After, DilIn, Raw, LevelAdv, Spd, EmaWas, PrevWant, NFrac, Total;
 	local bool bMeasure, bPlannedHold;
 	local int NPass, NSub, NFrames;
+	local BM_AnimHold Hold;
 
 	if (!bRecording || bInStep)
 		return;
@@ -1861,7 +1887,7 @@ function Tick(float Delta)
 	if (bPassTake)
 	{
 		class'BM_PassSettings'.static.ShowPass(PassIdx);
-		SendWire();
+		SendDepth();
 	}
 	// the next frame is the next one to save (see WaitForFrame)
 	class'BM_PassSettings'.default.FrameTag++;
@@ -1871,7 +1897,13 @@ function Tick(float Delta)
 	//    was published for it before this frame began (see PlanNext).
 	//    Positions, rotations, events land exactly; the world has had its
 	//    step in this frame's update already. No level tick in here.
-	bFloatNow = WorldFloating();
+	bFloatNow = bEndHeld || WorldFloating();
+	if (bClock && !bHoldNext)
+	{
+		if (bFloatNow)
+			FloatSteps++;
+		Spec.ConsoleCommand("MOVIEDICE" @ int(StepT * 10000.0) @ FloatSteps);
+	}
 	Before = DemoTime();
 	if (bHoldNext)
 	{
@@ -1885,7 +1917,8 @@ function Tick(float Delta)
 		if (!bWasFloat)
 		{
 			bWasFloat = true;
-			Say("Recording: world float - recording the live world (demo frozen)");
+			if (!bEndHeld)
+				Say("Recording: world float - recording the live world (demo frozen)");
 			Log("MMCORE: FLOAT stepping at t=" $ TickNo);
 		}
 	}
@@ -1908,9 +1941,20 @@ function Tick(float Delta)
 		bHear = D.PlayerLinked != None;
 		if (bHear)
 			SoundPlayer().ConsoleCommand("MOVIEAUDIO HEAR NAME=" $ D.PlayerLinked.Name);
+		// (nor is an animation of IG+'s to be on a player as the demo sets his)
+		Hold = AnimHold();
+		if (Hold != None)
+			Hold.BeforeRead(D);
+		// The level's clock has had this step already (see LEVEL TIME below).
+		if (bClock)
+			Spec.ConsoleCommand("MOVIELEVELTIME KEEP");
 		bInStep = true;
 		D.Driver.ReadTo(StepT);
 		bInStep = false;
+		if (bClock)
+			Spec.ConsoleCommand("MOVIELEVELTIME BACK");
+		if (Hold != None)
+			Hold.AfterRead(D);
 		if (bHear)
 			SoundPlayer().ConsoleCommand("MOVIEAUDIO HEAR OFF");
 		After = DemoTime();
@@ -1944,28 +1988,21 @@ function Tick(float Delta)
 		bCommitted = false;
 
 	// LEVEL TIME has two writers in a take. udemo's ReadTo advances the level
-	// clock by the demo time it read times the demo's dilation - exact, in
-	// packet time, the clock the server stamped its own RPCs with. The
-	// engine's frame adds its own step as well, the same amount, jittered.
-	// Both land: measured 2.2x over 477 ticks (levelT +17.49 s over 7.95 demo
-	// seconds), BT's timer racing ahead and every recorded sync RPC dragging
-	// it back ~0.3 s. Script cannot take either away: see the master clock.
-
-	// THE MASTER CLOCK. TimeSeconds lives twice: the engine's native master
-	// (ULevel) and the LevelInfo copy script can write. The engine adds to
-	// the master every frame and copies it out; ReadTo adds to the master
-	// too. Script writes only reach the copy, which the master overwrites
-	// with the next frame - so BT saw 2x (draw dTS 0.037/frame) whatever
-	// was written here. udemo's bFixLevelTime is built for
-	// this: on the next dispatch the driver rewinds the MASTER by this
-	// frame's Delta*TimeDilation and zeroes the dispatch delta, then clears
-	// the flag. Set every tick, it cancels the engine's add every frame and
-	// leaves ReadTo's exact advance as the only one. (It is declared const;
-	// udemo's own script assigns it. Set by name here.)
-	// Refused while the property is const (stock udemo). If your udemo drops
-	// the const, this takes effect on its own and the level clock moves by
-	// the demo alone.
-	D.Driver.SetPropertyText("bFixLevelTime", "True");
+	// clock by the demo time it read times the demo's dilation. The engine's
+	// frame adds its own step as well, the same amount. Both landed: measured
+	// 2.2x over 477 ticks (levelT +17.49 s over 7.95 demo seconds), BT's timer
+	// racing ahead and every recorded sync RPC dragging it back ~0.3 s, and
+	// IG+'s own animations and smoothing, which go by it, twice as fast.
+	// TimeSeconds lives twice: the engine's native master (ULevel) and the
+	// LevelInfo copy script can write, which the master overwrites with the
+	// next frame. So the renderer puts the master back to where it stood
+	// before the read (MOVIELEVELTIME above): the frame's own step is left.
+	// Without the take clock it does not, and udemo is asked: bFixLevelTime
+	// has the driver rewind the master by the next frame's step, then clears
+	// itself. (It is declared const; udemo's own script assigns it. Set by
+	// name here, which is refused while it is const.)
+	if (!bClock)
+		D.Driver.SetPropertyText("bFixLevelTime", "True");
 
 	// 3. The frame's real time, for the next step's speed (see PlanNext).
 	// The first tick's raw delta is the PRE-recording frame - a few ms -
@@ -1995,11 +2032,15 @@ function Tick(float Delta)
 	// captured step was out by, which is the correction at work, not jitter.)
 	if (TickNo > 10 && bMeasure && !bPlannedHold && Abs(LevelAdv - PrevWant) > 0.05 * PrevWant)
 		Jitter++;
-	// The demo's end: its time at the end - or BersCam's world float, which
-	// holds the demo a little before its last moment (within its margin) and
-	// only ever at its end: a float begun during the take is the demo's end.
-	// (A take begun in float films the float: its demo had ended before.)
-	EndCheck(!bHoldNext && (After >= D.Driver.GetTotalTime() - Interval || (bFloatNow && !bFloatAtStart)));
+	// The demo's end: the next step would read its last packet - or a World
+	// float, which holds the demo a little before that and only ever at its
+	// end: a float begun during the take is the demo's end. (A take begun in
+	// float films the float: its demo had ended before.)
+	Total = D.Driver.GetTotalTime();
+	if (bFloatNow)
+		EndCheck(!bHoldNext && !bFloatAtStart);
+	else
+		EndCheck(!bHoldNext && Total > 0 && FMax(StepT, After) + Interval >= Total - 0.001);
 	if (bRecording)
 		PlanNext(Spd);
 	if (bDetailedLog)
@@ -2093,7 +2134,7 @@ function PlanNext(float Spd)
 		WorldErr += CommitWorld;
 		// A float holds the demo where it is: the world steps alone.
 		CommitAdd = 0.0;
-		if (!WorldFloating())
+		if (!bEndHeld && !WorldFloating())
 			CommitAdd = Interval * NFrac;
 		PubAdd = CommitAdd;
 		PubInterval = Interval * NFrac;
@@ -2116,7 +2157,7 @@ function PlanNext(float Spd)
 		if (bTexAhead)
 			SendTexRate(0.0);
 		else
-			SendTexRate(CommitTex);
+			SendTexRate(CommitTex, NFrac);
 		bTexAhead = false;
 	}
 	else
@@ -2260,12 +2301,13 @@ function AfterLevel()
 
 // The renderer's texture clock (MOVIETEXRATE: texture seconds per take-clock
 // second), from the next frame on. Sent when it changes.
-function SendTexRate(float R)
+function SendTexRate(float R, optional float Film)
 {
-	if (!bClock || Abs(R - TexRateSent) <= 0.0001)
+	if (!bClock || (Abs(R - TexRateSent) <= 0.0001 && Abs(Film - FilmRateSent) <= 0.0001))
 		return;
-	Spec.ConsoleCommand("MOVIETEXRATE" @ R);
+	Spec.ConsoleCommand("MOVIETEXRATE" @ R @ "FILM=" $ Film);
 	TexRateSent = R;
+	FilmRateSent = Film;
 }
 
 // The spectator's camera placed for the demo just read, as udemo's own
@@ -2338,13 +2380,14 @@ function string LateCount()
 function EndCheck(bool bDemoEnd)
 {
 	local bool bMet;
+	local int StopAt;
 
-	// the demo really ends (not held by BersCam's float): it closes, and the take with it
-	if (bDemoEnd && !bFloatNow)
+	if (bDemoEnd && SoundAtFrame < 0)
 	{
-		Say("Recording: end of demo");
-		StopRec();
-		return;
+		SoundAtFrame = Frames + SoundLeft();
+		// (nothing holds the demo at its end: one more read would close it)
+		if (!bFloatNow)
+			bEndHeld = true;
 	}
 	if (EndAtFrame < 0)
 	{
@@ -2354,24 +2397,51 @@ function EndCheck(bool bDemoEnd)
 			case 1: bMet = PathEnded(); break;
 			case 2: bMet = Frames >= int(FMax(default.EndLength, 0.0) * CaptureFrameRate + 0.5); break;
 		}
-		if (!bMet)
+		if (!bMet && !bEndHeld)
 			return;
 		EndAtFrame = Frames;
-		if (default.EndWhen <= 1)
+		if (bMet && default.EndWhen <= 1)
 			EndAtFrame += int(FClamp(default.EndHold, 0.0, 3600.0) * CaptureFrameRate + 0.5);
 		if (EndAtFrame > Frames)
 			Say("Recording:" @ EndName() @ "- holding" @ class'BM_Kit'.static.Fmt(default.EndHold) @ "s more");
+		else if (SoundAtFrame > Frames && !(bMet && default.EndWhen == 2))
+			Say("Recording:" @ EndName() @ "- going on until its last sounds are out (" $ class'BM_Kit'.static.Fmt((SoundAtFrame - Frames) / CaptureFrameRate) @ "s)");
 	}
+	// (a length asked for is kept to the frame)
+	StopAt = EndAtFrame;
+	if (default.EndWhen != 2 || bEndHeld)
+		StopAt = Max(StopAt, SoundAtFrame);
+	if (default.EndWhen == 2)
+		StopAt = Min(StopAt, int(FMax(default.EndLength, 0.0) * CaptureFrameRate + 0.5));
 	// at a whole frame: every pass and every picture of the last one taken
-	if (Frames >= EndAtFrame && !bHoldNext && SubIdx == 0)
+	if (Frames >= StopAt && !bHoldNext && SubIdx == 0)
 	{
 		Say("Recording: stopped -" @ EndName());
 		StopRec();
 	}
 }
 
-static function string EndName()
+// How many frames of film until the sounds playing now are out, and a little
+// after them: none when the take has no sound, or a long one (over 10 s)
+// plays.
+function int SoundLeft()
 {
+	local PlayerPawn P;
+	local float T;
+
+	P = SoundPlayer();
+	if (!bSound || P == None)
+		return 0;
+	T = float(P.ConsoleCommand("MOVIEAUDIO LEFT MAX=10"));
+	if (T <= 0)
+		return 0;
+	return int((FMin(T, 10.0) + 0.4) * CaptureFrameRate) + 1;
+}
+
+function string EndName()
+{
+	if (bEndHeld)
+		return "end of demo";
 	switch (default.EndWhen)
 	{
 		case 0: return "end of demo";
@@ -2605,13 +2675,13 @@ static function string WhyLocked(PlayerPawn P, string Who, bool bGL, bool bAL, b
 
 	if (P == None || (bGL && bAL))
 		return "";
-	R = "the" @ RendererNames(P) @ "renderer";
+	R = "the MMOpenGL renderer";
 	if (bButtons)
 	{
 		if (!bGL && !bAL)
-			S = Who @ "needs" @ R @ "and the MMOpenAL audio driver. Press Change Video Renderer, then Change Audio Driver: each restarts the game and asks which to use.";
+			S = Who @ "needs" @ R @ "and the MMOpenAL audio driver. Press Change Video Renderer, then Change Audio Driver: each restarts the game and asks which to use. Tick Show all devices to see the renderer in the list.";
 		else if (!bGL)
-			S = Who @ "needs" @ R $ ". Press Change Video Renderer: the game restarts and asks which renderer to use.";
+			S = Who @ "needs" @ R $ ". Press Change Video Renderer: the game restarts and asks which renderer to use. Tick Show all devices to see it in the list.";
 		else
 			S = Who @ "needs the MMOpenAL audio driver. Press Change Audio Driver: the game restarts and asks which audio driver to use.";
 	}
@@ -2640,7 +2710,7 @@ defaultproperties
 	bUseMovieClock=True
 	RecordSound=1
 	bUseMovieCapture=True
-	CaptureFormat=14
+	CaptureFormat=255
 	bMotionBlur=False
 	BlurSamples=10
 	EndLength=10.000000
@@ -2649,6 +2719,15 @@ defaultproperties
 	BlurFrameBlending=2
 	BlurGamma=6.000000
 	bUnpauseOnRecord=True
+	bHideSeekMessages=True
+	bSkipButtons=True
+	bToolButtons=True
+	bToolAside=True
+	bFixGameClock=True
+	bSilenceNPLoader=True
+	bHoldPoses=True
+	bKeepPauseOnMenu=True
+	bWorldFloat=True
 	bBlurFill=True
 	FillSpan=12.000000
 	CapturePattern="L__Y-M-D__H-O"

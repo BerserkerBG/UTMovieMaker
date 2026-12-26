@@ -36,12 +36,11 @@
 // now: shown a moment in the past on a lift that is shown as it is now, he
 // would sink into it going up and float above it coming down.
 //
-// While a frame-locked capture steps the demo (the core's bRecorderStepping),
-// the clock is the capture's own: the demo time it has read the demo to, which
-// moves on by one exact step with every captured frame (see StepNow). BersCam's
-// camera goes by the same clock (the core's RecorderTime). And the pose is
-// written after the capture has read the frame's part of the demo, or the
-// demo's own values would be drawn (see OrderLate).
+// While a take steps the demo (MM_Core: a frame-locked capture), the clock is the
+// take's own: the demo time it has read the demo to, which moves on by one exact
+// step with every frame it saves (see StepNow). And the pose is written after the
+// take has read the frame's part of the demo, or the demo's own values would be
+// drawn (see OrderLate).
 //
 // Rotation - the view's yaw and pitch, which first person shows, and the
 // body's, which the model shows - is a weighted curve through the demo's own
@@ -50,6 +49,9 @@
 // moment: the view is a pose he really had, so aim he holds on one spot while
 // he moves stays on it. Movement on its own shows the demo's aim, not
 // fitted, at the movement's moment (see Place).
+// Lean - the game tilts a player's model with every change of his speed, and a
+// demo has that in steps of 1.4 degrees, a few of them a second - is part of
+// Rotation: each step is eased in (see Lean).
 // Roll - the tilt a weapon's kick or a hit gives the view - is left as the
 // demo has it, or held level with Remove view roll.
 //
@@ -100,30 +102,14 @@
 // IG+'s own eye height model is emptied (see CalmOwnEye) - so, but for the
 // game's swimming model, the eye height shown holds whatever the order.
 //
-// In UTMovieMaker: this is BersCam's recorder smoothing (its
-// BC_RecSmooth and BC_RecLate), moved in here whole, so a demo's recorder is
-// smoothed without BersCam. "The frame-locked capture" above is the
-// Movie Maker tab's take (MM_Core): while it steps the demo the
-// smoothing goes by its clock and works after it, as in BersCam (StepActor,
-// Stepping). What is said about "the core" and BersCam's camera is BersCam's
-// and does not apply here. BM_Core makes one of these in every
-// level where udemo plays a demo. The Movie Maker tab has its box and its
-// Frames behind; the other parts are lines in UTMovieMaker.ini,
-// [UTMovieMaker.BM_RecSmooth]. Its defaults are BersCam's.
-//
-// Only one smoothing may work on the recorder: each one tells its own writes
-// from the demo's by what it wrote last, and the other's writes would be read
-// as the demo's. So while BersCam runs here with its own recorder smoothing
-// on, this one stands aside - leaves the recorder as the demo has it - and
-// BersCam's settings decide how he is smoothed (see OtherSmoothing). Without
-// BersCam, or with its smoothing off, this one does it.
+// BM_Core makes one of these in every level where udemo plays a demo. The Movie
+// Maker tab has its boxes and its Frames behind.
 //=============================================================================
 class BM_RecSmooth extends Actor
 	config(UTMovieMaker);
 
-// ---- settings (BersCam.ini, [BersCam.BM_RecSmooth]) ------------------------
-// Settings tab: "Smooth demo recorder" switches all of it; the Advanced
-// window has the parts.
+// ---- settings (UTMovieMaker.ini) --------------------------------------------
+// The first switches all of it, the others are its parts.
 var config bool  bSmoothRecorder;
 var config bool  bRecMovement;     // Movement
 var config bool  bRecRotation;     // Rotation
@@ -131,13 +117,16 @@ var config bool  bRecSteps;        // Smooth steps (see LowLoc)
 var config bool  bRecSteadyEye;    // Steady eye height (see SteadyEye)
 var config bool  bRecNoRoll;       // Remove view roll
 var config float RecLowFrames;     // Frames behind: how far behind he is shown, in demo frames, 1 to 4 (see LowLoc)
+// The other players: MMOpenGL's work (BM_Core.PlayersFrame), only kept here.
+var config bool  bSmoothPlayers;   // Smooth players
+var config int   PlayerSmoothing;  // and how much, 0 to 100
+var config bool  bSmoothAnims;     // Smooth animations
+var config bool  bSmoothFx;        // Smooth effects
 
 var DemoPlaybackSpec Spec;         // udemo's playback spectator
 var PlayerPawn       Rec;          // the recorder (udemo's PlayerLinked)
 var BM_RecLate       Late;         // does the work every frame, after the recorder (see Tick)
 var MM_Core          Take;         // the Movie Maker tab's take actor, while there is one (see StepActor)
-var Actor            Other;        // BersCam's smoothing, when it is in the level (see OtherSmoothing)
-var bool             bOtherOn;     // ... and has the recorder
 var PlayerPawn       LateFor;      // the recorder Late was spawned for
 var int              LateIdle;     // frames since Late last did the work
 var bool             bVRPawn;      // the recorder draws first person from its own view copy (see ReadFrameValues)
@@ -164,6 +153,11 @@ var int   PHead, PCount;
 var float RT[256], RVY[256], RVP[256], RBY[256], RBP[256];
 var int   RSeg[256];
 var int   RHead, RCount;
+// The body's lean: when each of its last steps came, and how far it went.
+const LEANSTEPS = 32;        // (a power of two)
+const LEANEASE = 0.16;       // the demo's seconds a step is eased in over
+var float LeanT[32], LeanD[32];
+var int   LeanHead, LeanCount;
 // Low delay's own, per position snapshot (see LowLoc): the demo's velocity,
 // per second of the demo (the game speed applied); the middle of its frame,
 // halfway from the snapshot before; and per channel - 1 X and Y, 2 Z, 4 the
@@ -180,7 +174,7 @@ var int   LowXYN, LowZN, LowCN;     // the newest piece of each channel
 // ---- what the demo last delivered (the recorder may be showing ours) -----
 var bool    bHaveRawLoc, bRawAir, bHaveRawRot, bHaveRawEye;
 var vector  RawLoc;
-var int     RawVP, RawVY, RawBP, RawBY;
+var int     RawVP, RawVY, RawBP, RawBY, RawBR;
 var float   UVY, UVP, UBY, UBP;          // running unwrapped rotation
 var float   RawEye;
 var vector  RawVel;                      // the demo's velocity at the last read, per second of the demo
@@ -201,7 +195,7 @@ var int     Seg, SegZ, SegC, RSegN;
 // ---- what we wrote last frame --------------------------------------------
 var bool    bWroteLoc, bWroteRot, bWroteEye;
 var vector  WLoc;
-var int     WVP, WVY, WBP, WBY;
+var int     WVP, WVY, WBP, WBY, WBR;
 var float   WEye;
 
 // ---- the clock ------------------------------------------------------------
@@ -336,12 +330,6 @@ function RunFrame(float Delta)
 	bFSteady = bMove && default.bRecSteadyEye;
 	bFLow = LowOn();
 	FDelta = Delta;
-	if (OtherSmoothing())
-	{
-		bMove = false;
-		bRot = false;
-		bNoRoll = false;
-	}
 	if (!FindRecorder() || (!bMove && !bRot && !bNoRoll && !bCapture))
 	{
 		Release();
@@ -382,44 +370,6 @@ function RunFrame(float Delta)
 	TrackMover = Mover(Rec.Base);
 	if (TrackMover != None)
 		TrackLoc = TrackMover.Location;
-}
-
-// Whether BersCam's own recorder smoothing is in this level and has the
-// recorder: then this one leaves him alone (see the top of this file). Its
-// actor is looked for by its class's name, so nothing here depends on
-// BersCam's being installed, and its settings are read with the game's "get",
-// which gives the ones in use. Looked at every frame before anything is
-// written, so the two write in the same frame at most once: in the frame
-// BersCam's starts.
-function bool OtherSmoothing()
-{
-	local Actor A;
-	local PlayerPawn P;
-
-	if (Other != None && Other.bDeleteMe)
-		Other = None;
-	if (Other == None)
-		foreach AllActors(class'Actor', A)
-			if (A.IsA('BC_RecSmooth') && !A.bDeleteMe)
-			{
-				Other = A;
-				break;
-			}
-	bOtherOn = false;
-	if (Other == None)
-		return false;
-	P = Spec;
-	if (P == None)
-		P = LinkedRecorder();
-	if (P == None)
-		return false;   // no demo: nothing to stand aside from
-	if (!(P.ConsoleCommand("get BersCam.BC_RecSmooth bSmoothRecorder") ~= "True"))
-		return false;
-	// with all its parts off it does nothing, and this one does the work
-	bOtherOn = P.ConsoleCommand("get BersCam.BC_RecSmooth bRecMovement") ~= "True"
-		|| P.ConsoleCommand("get BersCam.BC_RecSmooth bRecRotation") ~= "True"
-		|| P.ConsoleCommand("get BersCam.BC_RecSmooth bRecNoRoll") ~= "True";
-	return bOtherOn;
 }
 
 // BM_RecLate has to work after the recorder's own update (see the top of this
@@ -634,6 +584,8 @@ function RestoreValues()
 				R = Rec.Rotation;
 				R.Pitch = RawBP;
 				R.Yaw = RawBY;
+				if (R.Roll == WBR)
+					R.Roll = RawBR & 65535;
 				Rec.SetRotation(R);
 			}
 		}
@@ -1224,6 +1176,7 @@ function TakeSamples(float St, int NFr)
 	// ---- rotation: view and body, each the demo's when it is not ours
 	bVFresh = !(bWroteRot && FView.Pitch == WVP && FView.Yaw == WVY);
 	bBFresh = !(bWroteRot && FBody.Pitch == WBP && FBody.Yaw == WBY);
+	NoteLean(St, bBFresh || !bHaveRawRot || (FBody.Roll != WBR && (FBody.Roll & 255) == 0));
 	// a UTPure-style player's view is its view copy's: no new copy, no new view
 	if (FVR == 1)
 		bVFresh = false;
@@ -1283,6 +1236,7 @@ function TakeSamples(float St, int NFr)
 		if (FMax(Abs(DVY), Abs(DVP)) > FMax(8192.0, 910222.0 * DT))
 		{
 			RSegN++;
+			LeanCount = 0;
 			FNote = FNote $ "rotcut,";
 		}
 		else if (PrevT >= LastRT && St - PrevT > 0.0005)
@@ -1522,6 +1476,49 @@ function PushR(float T, float VY, float VP, float BY, float BP)
 	if (RCount < 256)
 		RCount++;
 	LastRT = T;
+}
+
+// The body's lean as the demo has it, if what it shows is the demo's: a step
+// from the one before is noted with its time.
+function NoteLean(float T, bool bDemos)
+{
+	local int N;
+
+	if (!bDemos)
+		return;
+	N = ShortTurn(FBody.Roll);
+	if (!bHaveRawRot)
+	{
+		RawBR = N;
+		LeanCount = 0;
+	}
+	else if (N != RawBR)
+	{
+		LeanHead = (LeanHead + 1) & (LEANSTEPS - 1);
+		LeanT[LeanHead] = T;
+		LeanD[LeanHead] = ShortTurn(N - RawBR);
+		LeanCount = Min(LeanCount + 1, LEANSTEPS);
+		RawBR = N;
+	}
+}
+
+// How he leans at Tau: the demo's, less what is still to come of its last steps.
+function float Lean(float Tau)
+{
+	local float V, U;
+	local int k, i;
+
+	V = RawBR;
+	for (k = 0; k < LeanCount; k++)
+	{
+		i = (LeanHead - k) & (LEANSTEPS - 1);
+		U = (Tau - LeanT[i]) / LEANEASE;
+		if (U >= 1.0)
+			break;
+		U = FMax(U, 0.0);
+		V -= LeanD[i] * (1.0 - U * U * (3.0 - 2.0 * U));
+	}
+	return V;
 }
 
 // Moves every unwrapped yaw by whole turns. The fit reads differences, so
@@ -2458,11 +2455,16 @@ function Place(bool bMove, bool bRot, bool bNoRoll)
 		R = Rec.Rotation;
 		R.Yaw = int(OBY) & 65535;
 		R.Pitch = int(OBP) & 65535;
+		if (bHeld)
+			R.Roll = RawBR & 65535;
+		else
+			R.Roll = int(Lean(TR)) & 65535;
 		Rec.SetRotation(R);
 		WVP = Rec.ViewRotation.Pitch;
 		WVY = Rec.ViewRotation.Yaw;
 		WBP = Rec.Rotation.Pitch;
 		WBY = Rec.Rotation.Yaw;
+		WBR = Rec.Rotation.Roll;
 		bWroteRot = true;
 	}
 	else
@@ -2522,6 +2524,8 @@ function ReleaseRot()
 			R = Rec.Rotation;
 			R.Pitch = RawBP;
 			R.Yaw = RawBY;
+			if (R.Roll == WBR)
+				R.Roll = RawBR & 65535;
 			Rec.SetRotation(R);
 		}
 	}
@@ -2776,94 +2780,6 @@ function Say(string Msg)
 	Log("UTMovieMaker:" @ Msg);
 }
 
-// Two lines for the Advanced window: what was measured about this demo's
-// recorder, and anything that changes what is shown.
-function RecInfo(out string A, out string B)
-{
-	local bool bMove, bRot;
-	local string F, M, R, Fr;
-	local string Need[2];
-	local int N;
-
-	A = "";
-	B = "";
-	if (LinkedRecorder() == None)
-	{
-		A = "No recorder here: only a demo recorded by a player has one.";
-		return;
-	}
-	bMove = default.bSmoothRecorder && default.bRecMovement;
-	bRot = default.bSmoothRecorder && default.bRecRotation;
-	if (bDelaySet && IRec > 0.0)
-	{
-		F = "Recorded at about" @ int(1.0 / IRec + 0.5) @ "fps";
-		M = string(int(DelayPos() * 1000.0 + 0.5));
-		R = string(int(FMin(DelayRot(), DelayPos()) * 1000.0 + 0.5));
-		// Low delay's frames behind, after the delay
-		if (LowOn())
-		{
-			Fr = FramesText(FClamp(default.RecLowFrames, 1.0, 4.0));
-			if (Fr == "1")
-				Fr = " (1 frame)";
-			else
-				Fr = " (" $ Fr @ "frames)";
-		}
-		// the delays in use, as Place picks the aim's moment
-		if (bMove)
-			A = F $ ": movement and aim shown" @ M @ "ms behind" $ Fr $ ".";
-		else if (bRot)
-			A = F $ ": aim shown" @ R @ "ms behind" $ Fr $ ".";
-		else
-			A = F $ ".";
-	}
-	else if (bPrimed)
-		A = "Measuring the demo's frame rate - it takes the first 32 demo frames.";
-	else
-		A = "Not measured yet: it is measured while something is smoothed.";
-	// the ticked boxes that do nothing without Movement, in the window's order
-	if (!default.bRecMovement)
-	{
-		if (default.bRecSteps)
-		{
-			Need[N] = "Smooth steps";
-			N++;
-		}
-		if (default.bRecSteadyEye)
-		{
-			Need[N] = "Steady eye height";
-			N++;
-		}
-	}
-	if (!default.bSmoothRecorder)
-		B = "Smooth the recorder is off on the Movie Maker tab.";
-	else if (!default.bRecMovement && default.bRecRotation)
-		B = "Without Movement, aim held on a spot drifts off it while he moves.";
-	else if (N == 1)
-		B = Need[0] @ "needs Movement.";
-	else if (N == 2)
-		B = Need[0] @ "and" @ Need[1] @ "need Movement.";
-	else if (!default.bRecMovement && !default.bRecRotation && !default.bRecNoRoll)
-		B = "Nothing is ticked above.";
-	else if (bVRPawn && (default.bRecMovement || default.bRecRotation))
-		B = "IG+ (UTPure-style) demo: its own view is replaced by the smoothed one.";
-}
-
-// A number of frames as it reads best: "2", "1.5". The Advanced window's box
-// shows Frames behind this way too.
-static function string FramesText(float F)
-{
-	local string S;
-
-	S = string(F);
-	if (InStr(S, ".") < 0)
-		return S;
-	while (Right(S, 1) == "0")
-		S = Left(S, Len(S) - 1);
-	if (Right(S, 1) == ".")
-		S = Left(S, Len(S) - 1);
-	return S;
-}
-
 // Reset Defaults on the Settings tab: the recorder box and everything in its
 // Advanced window.
 static function ResetSmoothing()
@@ -2875,6 +2791,10 @@ static function ResetSmoothing()
 	default.bRecSteadyEye = true;
 	default.bRecNoRoll = true;
 	default.RecLowFrames = 3.0;
+	default.bSmoothPlayers = true;
+	default.PlayerSmoothing = 50;
+	default.bSmoothAnims = true;
+	default.bSmoothFx = true;
 	StaticSaveConfig();
 }
 
@@ -2887,6 +2807,10 @@ defaultproperties
 	bRecSteadyEye=True
 	bRecNoRoll=True
 	RecLowFrames=3.000000
+	bSmoothPlayers=True
+	PlayerSmoothing=50
+	bSmoothAnims=True
+	bSmoothFx=True
 	bHidden=True
 	RemoteRole=ROLE_None
 	DrawType=DT_None

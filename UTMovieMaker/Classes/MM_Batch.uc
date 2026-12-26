@@ -11,7 +11,7 @@
 //   Start[1]=30
 //   Length[1]=20
 //   Title[1]=other_clip
-//   Commands[1]=set MMOpenGL.MMOpenGLRenderDevice BloomOn 1
+//   Commands[1]=set MMOpenGL.MMOpenGLRenderDevice SSAAFactor 2
 //
 // Job n is the lines with [n]; only Demo is needed. Each its own line, not
 // fields of one: a value is read as it is written, backslashes and spaces
@@ -105,6 +105,7 @@ function Tick(float Delta)
 {
 	local PlayerPawn P;
 	local MM_Core C;
+	local BM_Core B;
 
 	P = Viewer();
 	switch (Stage)
@@ -120,7 +121,11 @@ function Tick(float Delta)
 				RunCmds(P);
 				if (P.Level.Pauser == "")
 					DemoSpec(P).SetPause(true);
-				P.ConsoleCommand("seekto" @ SeekTarget(DemoSpec(P)));
+				B = Watch.Keeper.EnsureCore();
+				if (B != None && B.Spec != None)
+					B.SeekTo(SeekTarget(DemoSpec(P)));
+				else
+					P.ConsoleCommand("seekto" @ SeekTarget(DemoSpec(P)));
 				Stage = 2;
 				Wait = 0;
 			}

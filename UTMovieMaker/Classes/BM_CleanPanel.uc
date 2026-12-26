@@ -13,8 +13,6 @@ var BM_Edit ClassBox[4];
 var UWindowSmallButton ClassCapture[4];
 var UWindowComboControl ClassPick[4];
 var UWindowLabelControl ClassHead;
-var string Said;
-var int SaidFrames;
 
 function Created()
 {
@@ -22,7 +20,7 @@ function Created()
 
 	CbEnable = AddCheck("Enable",
 		"Shows the world as a clean plate (empty map without actors). Demos only.");
-	AddNote();
+	AddKeyRow(6, "Clean plate on and off.");
 	NextY += 2;
 
 	AddPick(1, "The recorder", "Remove|Keep",
@@ -49,7 +47,7 @@ function Created()
 	AddClassRows();
 	NextY += 2;
 	BDefaults = AddButton("Reset to Defaults",
-		"Reset to default settings on the current tab.");
+		"Reset to default settings on the current tab. The keybind stays.");
 	Built();
 }
 
@@ -93,7 +91,6 @@ function Save()
 
 function SyncMore()
 {
-	local BM_Core C;
 	local int i;
 
 	SyncCheck(CbEnable, class'BM_CleanSettings'.default.bEnabled);
@@ -106,23 +103,8 @@ function SyncMore()
 		if (!ClassPick[i].bListVisible && ClassPick[i].GetSelectedIndex() != Min(class'BM_CleanSettings'.default.ClassMode[i], 2))
 			ClassPick[i].SetSelectedIndex(Min(class'BM_CleanSettings'.default.ClassMode[i], 2));
 	}
-	if (SaidFrames > 0)
-		SaidFrames--;
-	if (Note != None)
-	{
-		C = class'BM_Keeper'.static.CoreOf(Root);
-		if (SaidFrames > 0)
-			Note.SetText(Said);
-		else if (C != None && C.Clean != None && !C.Clean.bDeleteMe)
-			Note.SetText(C.Clean.Status());
-		else
-			Note.SetText("");
-		Note.SetTextColor(Ink);
-	}
 	// only with a demo: without one, all of it locked
-	bAllOff = NoDemo();
-	if (bAllOff && Note != None)
-		Note.SetText("Mattes work only with demos. No demo is currently playing.");
+	LockNoDemo("Clean Plate");
 }
 
 function Act(UWindowDialogControl C, byte E)
@@ -141,7 +123,7 @@ function Act(UWindowDialogControl C, byte E)
 	{
 		class'BM_CleanSettings'.default.bEnabled = CbEnable.bChecked;
 		if (CbEnable.bChecked)
-			class'BM_Effects'.static.OnlyThis(5);
+			class'BM_Effects'.static.OnlyThis(4);
 		Save();
 		return;
 	}
@@ -233,15 +215,13 @@ function Capture(int i)
 	Core = class'BM_Keeper'.static.CoreOf(Root);
 	if (Core == None || Core.Spec == None)
 	{
-		Said = "Capture works while a demo plays.";
-		SaidFrames = 240;
+		Tell("Capture works while a demo plays.");
 		return;
 	}
 	A = class'BM_XRayPanel'.static.WatchedBy(Core.Spec);
 	if (A == None)
 	{
-		Said = "Nothing to capture: watch something, or put it in the middle of the screen.";
-		SaidFrames = 240;
+		Tell("Nothing to capture. Watch something, or put it in the middle of the screen.");
 		return;
 	}
 	class'BM_CleanSettings'.default.ClassName[i] = string(A.Class);
@@ -249,8 +229,7 @@ function Capture(int i)
 		class'BM_CleanSettings'.default.ClassMode[i] = 2;   // Keep
 	ClassBox[i].PutText(string(A.Class));
 	Save();
-	Said = "Class row" @ (i + 1) $ ":" @ A.Class;
-	SaidFrames = 240;
+	Tell("Class row" @ (i + 1) $ ":" @ A.Class);
 }
 
 function int PickDefault(int Id)
